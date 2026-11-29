@@ -79,6 +79,9 @@ recovery. Do not reuse another consumer's key. The verified InWork read and
 coordinator recovery expose only signed evidence, not audit payloads, and
 cannot authorize or terminalize a provider. The SSO owner must compare the
 retained trigger, contract, original command and digest before applying it.
+The same Work read accepts the registered provider-bound SSO settlement
+command for that exact cascade and generation. It does not extend receipt
+writes or recovery to the settlement operation.
 After known commit or replay, `Store.ObserveSSOProviderDeletionAcknowledgement`
 performs the same verified read through the existing caller-owned pool. Enforce
 current provider authorization before calling it or disclosing its result.

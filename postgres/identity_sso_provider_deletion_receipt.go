@@ -120,6 +120,27 @@ func (s SSOProviderDeletionAcknowledgementScope) matchesWork(b identity.CommandB
 		providerDeletionScopeID(string(b.TenantID)) && b.ActorKind == authorization.SubjectUser && b.UserID != "" && b.ActorID == identity.ActorID(b.UserID) && b.RecordID == string(s.CascadeID)
 }
 
+func (s SSOProviderDeletionAcknowledgementScope) matchesObservationWork(b identity.CommandBinding, f kernel.FeatureRegistration, t kernel.LifecyclePlan, fields []identity.FeatureField) bool {
+	if f.Operation.Owner != "sso" || f.Contributor.Owner != "sso/postgres" || !s.matchesFields(fields) {
+		return false
+	}
+	if b.RecordID == string(s.CascadeID) {
+		return true
+	}
+
+	// The kernel's terminal settlement targets the provider, unlike legacy
+	// cascade-targeted reads. Only its exact native contract may use that target.
+	operation := identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider-deletion.settle",
+		SchemaID: "sso-provider-deletion-settlement-v1", SchemaVersion: 1,
+		RecordRequirement: identity.FeatureRecordRequired, SubjectRequirement: identity.FeatureSubjectUser,
+		VersionPolicy: identity.FeatureVersionSequential}
+	descriptor := kernel.ContributorDescriptor{Owner: "sso/postgres", ContractID: "sso.provider-deletion-settlement", Version: 1}
+	if f.Operation != operation || f.Contributor != descriptor || b.RecordID != s.ProviderID || s.Generation != 1 {
+		return false
+	}
+	return t.EventType == "enterprise_provider.deleted.v1" && t.BeforeVersion > 0 && operation.ValidateRecordVersions(t.BeforeVersion, t.AfterVersion) == nil
+}
+
 func (p SSOProviderDeletionAcknowledgementEvidence) bindingDigest(scope SSOProviderDeletionAcknowledgementScope, tenant identity.TenantID) ([32]byte, error) {
 	b := p.OriginalBinding
 	op := identity.FeatureOperation{Owner: "sso", OperationID: "identity.sso.provider.delete", SchemaID: "sso-provider-delete-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
@@ -357,10 +378,10 @@ func (c *IdentityContributor) ObserveSSOProviderDeletionAcknowledgementInWork(ct
 	if err := w.RequireFeatureCommand(ctx, owner, command); err != nil {
 		return zero, err
 	}
-	b, f, _, err := w.FeatureScope(owner)
+	b, f, t, err := w.FeatureScope(owner)
 	spec, ok := command.Feature()
 	raw, invalid := scope.cascadeBytes()
-	if err != nil || invalid != nil || !ok || spec.Binding != b || spec.Operation != f.Operation || f.Operation.Owner != "sso" || f.Contributor.Owner != "sso/postgres" || b.RecordID != string(scope.CascadeID) || !scope.matchesFields(spec.Fields) {
+	if err != nil || invalid != nil || !ok || spec.Binding != b || spec.Operation != f.Operation || !scope.matchesObservationWork(b, f, t, spec.Fields) {
 		return zero, identity.ForbiddenError{}
 	}
 	stored, err := readSSOProviderDeletionAcknowledgement(ctx, w.Query, b.TenantID, scope, raw)

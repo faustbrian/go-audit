@@ -4,6 +4,9 @@
 
 ### Added
 
+- Permit the exact provider-bound SSO settlement command to verify its
+  retained audit acknowledgement inside the original transaction.
+
 - Add an optional native SSO provider-deletion audit checkpoint, signed with
   independently retained audit evidence keys. Exact original command/index
   evidence survives payload pruning; immutable receipt migration 7 requires
