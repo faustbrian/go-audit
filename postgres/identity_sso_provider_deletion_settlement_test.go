@@ -35,11 +35,11 @@ func TestSSOProviderDeletionAuditObservationAcceptsExactSettlement(t *testing.T)
 }
 
 func TestSSOProviderDeletionAuditObservationPreservesCascadeTargetedReads(t *testing.T) {
-	scope, binding, registration, transition := auditProviderSettlementScope()
+	scope, binding, registration, _ := auditProviderSettlementScope()
 	binding.RecordID = string(scope.CascadeID)
 	registration.Operation = SSOProviderDeletionAcknowledgementOperation()
 	registration.Contributor = SSOProviderDeletionAcknowledgementDescriptor()
-	transition = SSOProviderDeletionAcknowledgementTransition()
+	transition := SSOProviderDeletionAcknowledgementTransition()
 	if !scope.matchesObservationWork(binding, registration, transition, scope.Fields()) {
 		t.Fatal("legacy cascade-targeted acknowledgement read rejected")
 	}
