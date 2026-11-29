@@ -4,6 +4,11 @@
 
 ### Added
 
+- Add an optional native SSO provider-deletion audit checkpoint, signed with
+  independently retained audit evidence keys. Exact original command/index
+  evidence survives payload pruning; immutable receipt migration 7 requires
+  explicit composition-only INSERT/SELECT grants before adoption.
+
 - Append optional native SCIM Bulk reconciliation events without adding
   bindings to the original command audit plan.
 

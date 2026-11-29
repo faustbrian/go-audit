@@ -53,6 +53,36 @@ Its positive-evidence profile is single-audit: extra or conflicting bindings
 remain unknown; multi-slot recovery can prove unanimous absence, not fabricate
 completion. These additions are not included in the published postgres/v1.0.1.
 
+### SSO provider deletion audit acknowledgement
+
+Apply migration 7 before enabling the optional native SSO audit-ack command.
+It adds only a new immutable receipt table and guard; existing records, roles
+and independently deployed audit users are unchanged. No backfill is required.
+Grant only `INSERT, SELECT ON audit.sso_provider_deletion_acknowledgements` to
+the protected composition's deployment-owned role in addition to its existing
+`identity_record_status` execution grant. `PrivilegeSQL` deliberately does not
+add these rights to generic writers, readers or retention roles.
+
+`ApplySSOProviderDeletionAcknowledgement` borrows the exact native SSO Work.
+Its pinned SSO participant must first lock and validate the original provider
+cascade, owning organization, frozen audit contract and signed trigger, and
+derive `OriginalBinding` from the protected original `command_effects` row.
+Never populate that evidence from request data or the current retry actor.
+The contributor independently derives the original feature-audit digest and
+requires an exact positive retained slot-zero, retention-policy-one binding,
+even after the record payload has been pruned. The first receipt, original
+command ID and digest are immutable; a competing checkpoint conflicts.
+
+The current audit-only signing key and version are separate Apply arguments;
+retain old audit keys in the verification map supplied to observation and
+recovery. Do not reuse another consumer's key. The verified InWork read and
+coordinator recovery expose only signed evidence, not audit payloads, and
+cannot authorize or terminalize a provider. The SSO owner must compare the
+retained trigger, contract, original command and digest before applying it.
+After known commit or replay, `Store.ObserveSSOProviderDeletionAcknowledgement`
+performs the same verified read through the existing caller-owned pool. Enforce
+current provider authorization before calling it or disclosing its result.
+
 ## Five-minute quick start
 
 The example assumes the embedded migrations and deployment-specific grants
