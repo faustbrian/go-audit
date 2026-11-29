@@ -38,10 +38,14 @@ func SSOProviderDeletionAcknowledgementTransition() kernel.LifecyclePlan {
 // SSOProviderDeletionAcknowledgementScope identifies one frozen provider cascade.
 // The borrowed Work supplies the tenant and current actor, not this input.
 type SSOProviderDeletionAcknowledgementScope struct {
+	// OrganizationID identifies the organization owning the provider.
 	OrganizationID string
-	ProviderID     string
-	CascadeID      identity.CascadeID
-	Generation     uint64
+	// ProviderID identifies the exact admitted provider, not an issuer alias.
+	ProviderID string
+	// CascadeID identifies the original provider deletion request.
+	CascadeID identity.CascadeID
+	// Generation is the frozen consumer generation in that cascade.
+	Generation uint64
 }
 
 // Fields returns the exact immutable native-command scope.
@@ -60,12 +64,18 @@ func (s SSOProviderDeletionAcknowledgementScope) Fields() []identity.FeatureFiel
 // EventID and ContractVersion against the original signed trigger and manifest.
 // BindingDigest is independently recomputed before retained audit lookup.
 type SSOProviderDeletionAcknowledgementEvidence struct {
-	EventID          string
+	// EventID is the exact native trigger stored at deletion admission.
+	EventID string
+	// EventSchemaMajor is the admitted trigger's major schema version.
 	EventSchemaMajor uint16
+	// EventSchemaMinor is the admitted trigger's minor schema version.
 	EventSchemaMinor uint16
-	ContractVersion  uint32
-	OriginalBinding  identity.CommandBinding
-	BindingDigest    [32]byte
+	// ContractVersion is the frozen audit consumer contract version.
+	ContractVersion uint32
+	// OriginalBinding identifies the original deletion command and actor.
+	OriginalBinding identity.CommandBinding
+	// BindingDigest is the expected immutable audit binding for that command.
+	BindingDigest [32]byte
 }
 
 func providerDeletionScopeID(id string) bool {
@@ -227,10 +237,14 @@ const insertSSOProviderDeletionAcknowledgement = `INSERT INTO audit.sso_provider
 // only. The provider owner must compare its trigger and contract to the original
 // manifest before applying it; this receipt never grants provider authority.
 type SSOProviderDeletionAcknowledgementReceipt struct {
-	Acknowledgement   identity.LifecycleAcknowledgementV1
-	CommandID         identity.CommandID
+	// Acknowledgement is the verified signed audit checkpoint.
+	Acknowledgement identity.LifecycleAcknowledgementV1
+	// CommandID identifies the command that recorded this checkpoint.
+	CommandID identity.CommandID
+	// OriginalCommandID identifies the distinct deletion command it proves.
 	OriginalCommandID identity.CommandID
-	BindingDigest     [32]byte
+	// BindingDigest binds the retained audit effect to OriginalCommandID.
+	BindingDigest [32]byte
 }
 
 type storedSSOProviderDeletionAcknowledgement struct {
