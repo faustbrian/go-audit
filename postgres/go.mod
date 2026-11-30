@@ -7,7 +7,7 @@ require (
 	github.com/faustbrian/go-authorization/v3 v3.0.1-0.20261015052455-a55bbebb1060
 	github.com/faustbrian/go-clock v1.2.0
 	github.com/faustbrian/go-identity v0.0.0-20261129092312-f370cdad9923
-	github.com/faustbrian/go-identity/postgres v0.0.0-20261126051638-7aa857de7434
+	github.com/faustbrian/go-identity/postgres v0.0.0-20261130013621-5dd6c427d54f
 	github.com/faustbrian/go-postgres v1.1.1-0.20260912090843-61261695bcc7
 	github.com/jackc/pgx/v5 v5.11.0
 	go.uber.org/goleak v1.3.0

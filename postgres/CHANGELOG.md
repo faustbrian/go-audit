@@ -4,6 +4,10 @@
 
 ### Added
 
+- Seal the native SCIM connection deletion audit acknowledgement only after
+  verifying the original protected audit identity in borrowed Work. The
+  SCIM owner persists the returned signed checkpoint atomically.
+
 - Permit the exact provider-bound SSO settlement command to verify its
   retained audit acknowledgement inside the original transaction.
 
