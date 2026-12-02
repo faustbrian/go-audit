@@ -3,14 +3,6 @@
 All notable changes to this module will be documented here. The format follows
 Keep a Changelog, and releases follow Semantic Versioning.
 
-## Unreleased
-
-### Changed
-
-- List every integrity algorithm and append outcome explicitly in their
-  switches for the Golib lint floor. Integrity and sink results are
-  unchanged.
-
 ## 2.1.0 - 2026-10-22
 
 ### Changed
@@ -22,6 +14,12 @@ Keep a Changelog, and releases follow Semantic Versioning.
   - `postgres/v1.1.0`.
 
 ## [Unreleased]
+
+### Changed
+
+- List every integrity algorithm and append outcome explicitly in their
+  switches for the Golib lint floor. Integrity and sink results are
+  unchanged.
 
 ### Documentation
 
