@@ -367,7 +367,10 @@ func TestInternalQueryAndRetentionRejectIncoherentPrivateState(t *testing.T) {
 func TestInternalChainVerificationRejectsEveryLinkDivergence(t *testing.T) {
 	t.Parallel()
 
-	chain, _ := NewChain(ChainConfig{Algorithm: IntegritySHA256})
+	chain, chainErr := NewChain(ChainConfig{Algorithm: IntegritySHA256})
+	if chainErr != nil {
+		t.Fatal(chainErr)
+	}
 	base := time.Date(2026, time.August, 9, 12, 0, 0, 0, time.UTC)
 	first, err := chain.Seal(context.Background(), internalRecord("record-1", base), ChainLink{Partition: "tenant-1", Sequence: 1})
 	if err != nil {
@@ -410,7 +413,10 @@ func TestInternalChainVerificationRejectsEveryLinkDivergence(t *testing.T) {
 	}
 
 	key := IntegrityKey{ID: "key-1", Bytes: make([]byte, sha256.Size)}
-	hmacChain, _ := NewChain(ChainConfig{Algorithm: IntegrityHMACSHA256, Keys: KeyProviderFunc(func(context.Context, KeyRequest) (IntegrityKey, error) { return key, nil })})
+	hmacChain, hmacChainErr := NewChain(ChainConfig{Algorithm: IntegrityHMACSHA256, Keys: KeyProviderFunc(func(context.Context, KeyRequest) (IntegrityKey, error) { return key, nil })})
+	if hmacChainErr != nil {
+		t.Fatal(hmacChainErr)
+	}
 	keyed, err := hmacChain.Seal(context.Background(), internalRecord("keyed", base), ChainLink{Partition: "tenant-1", Sequence: 1})
 	if err != nil {
 		t.Fatal(err)

@@ -234,13 +234,19 @@ func TestRedactorPreservesExplicitChangesUntilAllAreRemoved(t *testing.T) {
 	record := internalRecord("redaction-boundary", time.Now())
 	record.changes = ChangeSet{before: map[string]string{"before": "kept"}, after: map[string]string{"after": "kept"}}
 	for _, allowed := range [][]string{{"before"}, {"after"}} {
-		redactor, _ := NewRedactor(RedactionRules{AllowedChanges: allowed})
+		redactor, redactorErr := NewRedactor(RedactionRules{AllowedChanges: allowed})
+		if redactorErr != nil {
+			t.Fatal(redactorErr)
+		}
 		redacted, err := redactor.Redact(context.Background(), record)
 		if err != nil || redacted.changes.noChange || len(redacted.changes.before)+len(redacted.changes.after) != 1 {
 			t.Fatalf("partially redacted changes = %#v, %v", redacted.changes, err)
 		}
 	}
-	redactor, _ := NewRedactor(RedactionRules{})
+	redactor, redactorErr := NewRedactor(RedactionRules{})
+	if redactorErr != nil {
+		t.Fatal(redactorErr)
+	}
 	redacted, err := redactor.Redact(context.Background(), record)
 	if err != nil || redacted.changes.noChange || !redacted.changes.redacted {
 		t.Fatalf("fully redacted changes = %#v, %v", redacted.changes, err)
@@ -258,7 +264,10 @@ func TestIntegrityVerificationBoundaryConditions(t *testing.T) {
 		t.Fatalf("nil-chain VerifyFromCheckpoint() error = %v", err)
 	}
 
-	chain, _ := NewChain(ChainConfig{Algorithm: IntegritySHA256})
+	chain, chainErr := NewChain(ChainConfig{Algorithm: IntegritySHA256})
+	if chainErr != nil {
+		t.Fatal(chainErr)
+	}
 	base := time.Date(2026, time.August, 9, 12, 0, 0, 0, time.UTC)
 	first, _ := chain.Seal(context.Background(), internalRecord("first", base), ChainLink{Partition: "p", Sequence: 1})
 	checkpoint, _ := NewCheckpoint("p", 1, first.integrity.digest)
@@ -355,12 +364,18 @@ func TestIntegrityAlgorithmSelectsKeyedAndUnkeyedDigests(t *testing.T) {
 		providerCalls++
 		return IntegrityKey{ID: "key", Bytes: []byte("0123456789abcdef0123456789abcdef")}, nil
 	})
-	plain, _ := NewChain(ChainConfig{Algorithm: IntegritySHA256, Keys: provider})
+	plain, plainErr := NewChain(ChainConfig{Algorithm: IntegritySHA256, Keys: provider})
+	if plainErr != nil {
+		t.Fatal(plainErr)
+	}
 	plainRecord, err := plain.Seal(context.Background(), record, ChainLink{Partition: "p", Sequence: 1})
 	if err != nil || providerCalls != 0 || plainRecord.integrity.keyID != "" {
 		t.Fatalf("unkeyed Seal() = %#v, calls=%d, %v", plainRecord.integrity, providerCalls, err)
 	}
-	keyed, _ := NewChain(ChainConfig{Algorithm: IntegrityHMACSHA256, Keys: provider})
+	keyed, keyedErr := NewChain(ChainConfig{Algorithm: IntegrityHMACSHA256, Keys: provider})
+	if keyedErr != nil {
+		t.Fatal(keyedErr)
+	}
 	keyedRecord, err := keyed.Seal(context.Background(), record, ChainLink{Partition: "p", Sequence: 1})
 	if err != nil || providerCalls != 1 || keyedRecord.integrity.keyID != "key" || strings.EqualFold(hex.EncodeToString(keyedRecord.integrity.digest), hex.EncodeToString(plainRecord.integrity.digest)) {
 		t.Fatalf("keyed Seal() = %#v, calls=%d, %v", keyedRecord.integrity, providerCalls, err)

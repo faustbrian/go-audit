@@ -65,7 +65,10 @@ func TestQueryCancellationDuringIterationAndCorruptCursorAreRejected(t *testing.
 func TestExportPropagatesQueryValidation(t *testing.T) {
 	t.Parallel()
 
-	store, _ := New(Config{MaxRecords: 1, MaxBytes: 1 << 20, MaxBatchRecords: 1})
+	store, storeErr := New(Config{MaxRecords: 1, MaxBytes: 1 << 20, MaxBatchRecords: 1})
+	if storeErr != nil {
+		t.Fatal(storeErr)
+	}
 	if err := store.Export(context.Background(), audit.Query{}, func(audit.Record) error { return nil }); !errors.Is(err, audit.ErrInvalidArgument) {
 		t.Fatalf("invalid-query Export() error = %v", err)
 	}
@@ -74,7 +77,10 @@ func TestExportPropagatesQueryValidation(t *testing.T) {
 func TestAppendCancellationAfterPreparationPreventsCommit(t *testing.T) {
 	t.Parallel()
 
-	store, _ := New(Config{MaxRecords: 1, MaxBytes: 1 << 20, MaxBatchRecords: 1})
+	store, storeErr := New(Config{MaxRecords: 1, MaxBytes: 1 << 20, MaxBatchRecords: 1})
+	if storeErr != nil {
+		t.Fatal(storeErr)
+	}
 	record := internalMemoryRecord("prepared-cancel", time.Now())
 	if _, err := store.Append(&cancelAfterContext{}, record); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled prepared Append() error = %v", err)
@@ -87,7 +93,10 @@ func TestAppendCancellationAfterPreparationPreventsCommit(t *testing.T) {
 func TestAppendCancellationWhileWaitingForStoreLockReturnsPromptly(t *testing.T) {
 	t.Parallel()
 
-	store, _ := New(Config{MaxRecords: 1, MaxBytes: 1 << 20, MaxBatchRecords: 1})
+	store, storeErr := New(Config{MaxRecords: 1, MaxBytes: 1 << 20, MaxBatchRecords: 1})
+	if storeErr != nil {
+		t.Fatal(storeErr)
+	}
 	<-store.gate
 	defer store.unlock()
 	base, cancel := context.WithCancel(context.Background())
@@ -112,7 +121,10 @@ func TestAppendCancellationWhileWaitingForStoreLockReturnsPromptly(t *testing.T)
 func TestQueryCancellationWhileWaitingForStoreLockReturnsPromptly(t *testing.T) {
 	t.Parallel()
 
-	store, _ := New(Config{MaxRecords: 1, MaxBytes: 1 << 20, MaxBatchRecords: 1})
+	store, storeErr := New(Config{MaxRecords: 1, MaxBytes: 1 << 20, MaxBatchRecords: 1})
+	if storeErr != nil {
+		t.Fatal(storeErr)
+	}
 	<-store.gate
 	defer store.unlock()
 	base, cancel := context.WithCancel(context.Background())

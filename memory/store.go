@@ -163,7 +163,7 @@ func (store *Store) Export(ctx context.Context, query audit.Query, consume func(
 		return err
 	}
 	for _, record := range page.Records {
-		if err := ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil { //nolint:nilaway // Query above rejects a nil context, so ctx is non-nil here.
 			return err
 		}
 		if err := consumeSafely(consume, record); err != nil {

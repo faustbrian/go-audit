@@ -24,7 +24,7 @@ exec "$REAL_GO" "$@"
 `), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	command := exec.Command("./scripts/check-docs.sh")
+	command := exec.CommandContext(t.Context(), "./scripts/check-docs.sh")
 	command.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "REAL_GO="+realGo)
 	output, err := command.CombinedOutput()
 	if err == nil {

@@ -43,6 +43,9 @@ func (rows *fakeRows) Scan(destinations ...any) error {
 	if rows.scanErr != nil {
 		return rows.scanErr
 	}
+	if len(destinations) == 0 {
+		return errors.New("fake rows: no scan destination")
+	}
 	*(destinations[0].(*[]byte)) = append([]byte(nil), rows.values[rows.index]...)
 	digest := sha256.Sum256(rows.values[rows.index])
 	*(destinations[1].(*[]byte)) = append([]byte(nil), digest[:]...)

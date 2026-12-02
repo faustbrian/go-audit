@@ -66,6 +66,8 @@ func (failure *AppendError) Error() string {
 		return "audit append was rejected before commit"
 	case AppendCommitted:
 		return "audit append committed before a later failure"
+	case AppendUnknown:
+		fallthrough
 	default:
 		return "audit append outcome is unknown"
 	}
