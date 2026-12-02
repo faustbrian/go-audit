@@ -106,10 +106,12 @@ func (c *IdentityContributor) recoverPlans(ctx context.Context, execute identity
 	if len(plans) == 0 || len(plans) > c.maximum || len(plans) > 64 {
 		return identitypostgres.RecoveryUnknown, audit.ErrInvalidArgument
 	}
+	var previousEventIndex uint16
 	for i, p := range plans {
-		if !validIdentityRecoveryPlan(p) || i > 0 && plans[i-1].EventIndex >= p.EventIndex {
+		if !validIdentityRecoveryPlan(p) || i > 0 && previousEventIndex >= p.EventIndex {
 			return identitypostgres.RecoveryUnknown, audit.ErrInvalidArgument
 		}
+		previousEventIndex = p.EventIndex
 	}
 	var first identitypostgres.RecoveryStatus
 	unanimous := true

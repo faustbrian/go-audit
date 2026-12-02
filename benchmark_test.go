@@ -39,7 +39,10 @@ func BenchmarkCanonicalSHA256Baseline(b *testing.B) {
 
 func BenchmarkRedaction(b *testing.B) {
 	record := benchmarkUnredactedRecord(b)
-	redactor, _ := audit.NewRedactor(audit.RedactionRules{AllowedAttributes: []string{"app.safe"}, AllowedChanges: []string{"status"}})
+	redactor, redactorErr := audit.NewRedactor(audit.RedactionRules{AllowedAttributes: []string{"app.safe"}, AllowedChanges: []string{"status"}})
+	if redactorErr != nil {
+		b.Fatal(redactorErr)
+	}
 	b.ReportAllocs()
 	for b.Loop() {
 		if _, err := redactor.Redact(context.Background(), record); err != nil {
@@ -50,7 +53,10 @@ func BenchmarkRedaction(b *testing.B) {
 
 func BenchmarkReferenceRedaction(b *testing.B) {
 	record := benchmarkUnredactedRecord(b)
-	expectedRedactor, _ := audit.NewRedactor(audit.RedactionRules{AllowedAttributes: []string{"app.safe"}, AllowedChanges: []string{"status"}})
+	expectedRedactor, expectedRedactorErr := audit.NewRedactor(audit.RedactionRules{AllowedAttributes: []string{"app.safe"}, AllowedChanges: []string{"status"}})
+	if expectedRedactorErr != nil {
+		b.Fatal(expectedRedactorErr)
+	}
 	expected, err := expectedRedactor.Redact(context.Background(), record)
 	if err != nil {
 		b.Fatal(err)

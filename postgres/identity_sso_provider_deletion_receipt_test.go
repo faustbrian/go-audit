@@ -65,7 +65,10 @@ func TestSSOProviderDeletionAuditReceiptRequiresRetainedExactSigner(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	wire, _ := ack.MarshalBinary()
+	wire, wireErr := ack.MarshalBinary()
+	if wireErr != nil {
+		t.Fatal(wireErr)
+	}
 	stored := storedSSOProviderDeletionAcknowledgement{command: make([]byte, 16), original: []byte(strings.Repeat("x", 16)), digest: make([]byte, 32), wire: wire, version: 2, occurred: time.UnixMicro(12)}
 	stored.command[0] = 1
 	stored.digest[0] = 1
@@ -137,7 +140,10 @@ func TestSSOProviderDeletionAuditRetainedObservation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wire, _ := ack.MarshalBinary()
+	wire, wireErr := ack.MarshalBinary()
+	if wireErr != nil {
+		t.Fatal(wireErr)
+	}
 	db := &fakeDatabase{row: fakeRow{scan: func(out ...any) error {
 		*(out[0].(*[]byte)) = []byte(strings.Repeat("a", 16))
 		*(out[1].(*[]byte)) = []byte(strings.Repeat("b", 16))

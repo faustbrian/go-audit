@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Check identity recovery plan order against the previous plan's event index
+  instead of indexing back into the slice, for the Golib lint floor. Plan
+  validation is unchanged.
+
 ### Added
 
 - Seal the native SCIM connection deletion audit acknowledgement only after

@@ -340,6 +340,8 @@ func (chain *Chain) key(ctx context.Context, partition, keyID string, recordedAt
 	switch chain.algorithm {
 	case IntegritySHA256:
 		return IntegrityKey{}, nil
+	case IntegrityHMACSHA256:
+		// Other values need no handling here.
 	}
 	key, err := callKeyProvider(chain.keys, ctx, KeyRequest{Partition: partition, KeyID: keyID, RecordedAt: recordedAt})
 	if err != nil {
@@ -374,6 +376,8 @@ func (chain *Chain) digest(record Record, key []byte) []byte {
 		mac := hmac.New(sha256.New, key)
 		_, _ = mac.Write(encoded)
 		return mac.Sum(nil)
+	case IntegritySHA256:
+		// Other values need no handling here.
 	}
 	digest := sha256.Sum256(encoded)
 	return digest[:]

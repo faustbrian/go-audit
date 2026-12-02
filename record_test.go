@@ -80,6 +80,9 @@ func TestBuilderCreatesImmutableRecordWithExplicitIdentityContext(t *testing.T) 
 	}
 
 	returned := record.Attributes()
+	if returned == nil {
+		t.Fatal("Attributes() returned nil")
+	}
 	returned["app.order_source"] = "caller mutation"
 	if record.Attributes()["app.order_source"] != "api" {
 		t.Fatal("record returned caller-owned attributes")
@@ -158,6 +161,9 @@ func TestCanonicalEncodingRoundTripsWithoutMutableAliases(t *testing.T) {
 		t.Fatalf("round-trip changed canonical bytes:\n%s\n%s", encoded, reencoded)
 	}
 	changes := decoded.Changes().After()
+	if changes == nil {
+		t.Fatal("After() returned nil")
+	}
 	changes["status"] = "mutated"
 	if decoded.Changes().After()["status"] != "paid" {
 		t.Fatal("decoded record exposed a mutable alias")
