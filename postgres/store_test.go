@@ -20,7 +20,7 @@ func TestAdapterExposesAppendOnlyLeastPrivilegeSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 10 ||
+	if len(entries) != 11 ||
 		entries[0].Name() != "000001_create_audit.sql" ||
 		entries[1].Name() != "000002_harden_audit.sql" ||
 		entries[2].Name() != "000003_fixed_role_safety.sql" ||
@@ -30,7 +30,8 @@ func TestAdapterExposesAppendOnlyLeastPrivilegeSchema(t *testing.T) {
 		entries[6].Name() != "000007_identity_sso_provider_deletion_acknowledgements.sql" ||
 		entries[7].Name() != "000008_runtime_retention_policy.sql" ||
 		entries[8].Name() != "000009_retention_policy_revisions.sql" ||
-		entries[9].Name() != "000010_committed_query_snapshots.sql" {
+		entries[9].Name() != "000010_committed_query_snapshots.sql" ||
+		entries[10].Name() != "000011_investigation_intents.sql" {
 		t.Fatalf("migration entries = %#v", entries)
 	}
 	initial, err := fs.ReadFile(files, entries[0].Name())

@@ -302,7 +302,7 @@ func applyCommittedQueryUpgrade(t *testing.T, ctx context.Context, pool *pgxpool
 	t.Helper()
 	upgrade := migrationUpSQLFile(t, "000010_committed_query_snapshots.sql")
 	previous, suffix, found := strings.Cut(migrationUpSQL(t), upgrade)
-	if !found || strings.TrimSpace(suffix) != "" {
+	if !found {
 		t.Fatal("expected the committed snapshot migration to follow the legacy schema")
 	}
 	if _, err := pool.Exec(ctx, previous); err != nil {
@@ -326,5 +326,10 @@ func applyCommittedQueryUpgrade(t *testing.T, ctx context.Context, pool *pgxpool
 	var retainedLegacy bool
 	if err := pool.QueryRow(ctx, "SELECT pg_relation_filenode('audit.records'::regclass), accepted_xid IS NULL FROM audit.records WHERE record_id = $1", legacy.ID()).Scan(&after, &retainedLegacy); err != nil || !retainedLegacy || after != before {
 		t.Fatal("migration rewrote existing records or changed their legacy provenance", err)
+	}
+	if strings.TrimSpace(suffix) != "" {
+		if _, err := pool.Exec(ctx, suffix); err != nil {
+			t.Fatal("apply forward audit migrations", err)
+		}
 	}
 }

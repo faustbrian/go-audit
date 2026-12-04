@@ -10,6 +10,10 @@
 
 ### Added
 
+- Commit sealed investigation intent and its original protected search/list
+  audit atomically. Migration 11 adds only a new custody table and explicit
+  optional commit/read/prune grants; exact retries preserve the 24-hour expiry.
+
 - Add exact multi-value filters to commit-visible search, with a
   continuation bound to the normalized filters and original snapshot.
 

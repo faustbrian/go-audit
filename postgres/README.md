@@ -86,6 +86,29 @@ After known commit or replay, `Store.ObserveSSOProviderDeletionAcknowledgement`
 performs the same verified read through the existing caller-owned pool. Enforce
 current provider authorization before calling it or disclosing its result.
 
+## Sealed investigation custody (unreleased)
+
+Apply migration 11 before enabling `CommitInvestigationIntent`, then apply
+`InvestigationIntentPrivilegeSQL` for the deployment's dedicated audit writer,
+reader and retention roles. This new-table-only migration does not rewrite,
+alter or backfill existing audit history; default grants remain unchanged.
+Code rollback leaves the table in place. The Down migration refuses to delete
+retained custody; schema recovery is roll-forward-only.
+
+The caller encrypts and authenticates a bounded query descriptor; this adapter
+accepts only opaque ciphertext. Its original successful protected search/list
+audit and the descriptor commit together, with an exact human actor, tenant,
+investigation, query digest and audit-record identity. The selected profile
+uses the original audit record's ID as its investigation ID, so the existing
+immutable audit identity also prevents handle reuse after descriptor pruning.
+Existing audit-only
+records cannot acquire custody later. Identical retries preserve the first
+database-clock 24-hour expiry. `ReadInvestigationIntent` requires the exact
+original scope and a live matching audit record; mismatches and expiry are
+uniformly not found. Authorization and decryption remain the caller's duty.
+`PruneExpiredInvestigationIntents` is a retention-only, indexed skip-locked
+batch of 1..128 expired descriptors, not a scheduler or an audit-record prune.
+
 ## Five-minute quick start
 
 The example assumes the embedded migrations and deployment-specific grants
