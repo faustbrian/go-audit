@@ -15,11 +15,16 @@ import (
 // accepted management state; Load alone selects current eligibility authority
 // using the primary clock. Version 1 projects the original bootstrap metadata.
 type RetentionPolicyRevision struct {
-	Version           uint64
-	Standard          time.Duration
-	Protected         time.Duration
+	// Version is the immutable accepted revision number.
+	Version uint64
+	// Standard is the accepted duration for standard records.
+	Standard time.Duration
+	// Protected is the accepted duration for protected records.
+	Protected time.Duration
+	// EffectiveBoundary is the first instant the revision may be active.
 	EffectiveBoundary time.Time
-	AcceptedAt        time.Time
+	// AcceptedAt is the primary time captured when the revision was accepted.
+	AcceptedAt time.Time
 }
 
 const latestPolicyRevisionSQL = `SELECT COALESCE(revision.version, bootstrap.version)::text,

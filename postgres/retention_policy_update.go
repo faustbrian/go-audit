@@ -23,10 +23,15 @@ const policyUpdateAction = "identity.audit_retention.change_policy"
 // boundary is allowed. Later boundaries cannot precede an accepted revision.
 // Equal boundaries are ordered by version. Reason must be explicitly configured.
 type RetentionPolicyUpdate struct {
-	ExpectedVersion   uint64
-	Standard          time.Duration
-	Protected         time.Duration
-	Reason            string
+	// ExpectedVersion is the latest accepted revision, including scheduled ones.
+	ExpectedVersion uint64
+	// Standard is the proposed duration for standard records.
+	Standard time.Duration
+	// Protected is the proposed duration for protected records.
+	Protected time.Duration
+	// Reason is one of the composition's allowed safe reason codes.
+	Reason string
+	// EffectiveBoundary is the first primary instant eligible for this revision.
 	EffectiveBoundary time.Time
 }
 
@@ -35,7 +40,9 @@ type RetentionPolicyUpdate struct {
 // Construction copies the reasons; callers must not mutate input concurrently.
 // This configuration contains no principal, permission or authentication hook.
 type RetentionPolicyUpdateConfig struct {
-	Audit   Config
+	// Audit configures the existing protected-audit persistence phase.
+	Audit Config
+	// Reasons is the allowlist of safe policy-update reasons.
 	Reasons []string
 }
 
@@ -51,6 +58,7 @@ type RetentionPolicyUpdateConfig struct {
 // binding is not that proof. This phase checks exact invocation and human scope;
 // its provisional receipt is durable only after the existing Coordinator commit.
 type RetentionPolicyUpdateContributor struct {
+	// IdentityContributor supplies the genuine native audit and recovery owner.
 	*IdentityContributor
 	reasons map[string]struct{}
 }
