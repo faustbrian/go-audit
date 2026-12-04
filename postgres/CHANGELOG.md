@@ -10,6 +10,11 @@
 
 ### Added
 
+- Append versioned audit-retention policy revisions through the existing
+  Identity transaction. A future revision becomes effective only when the
+  primary clock reaches its boundary. Migration 9 preserves the bootstrap
+  policy and adds optional grants for a separate online updater.
+
 - Initialize the durable audit retention policy once through an explicitly
   privileged startup store. The policy and its protected bootstrap event
   commit together; later startups load the existing policy without replacing

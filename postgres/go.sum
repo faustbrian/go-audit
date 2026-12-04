@@ -35,6 +35,8 @@ github.com/faustbrian/go-audit v1.0.0 h1:wVUkuXXBZIBj/6ORTZEgbbBPw2ymIaXnnTDrhBV
 github.com/faustbrian/go-audit v1.0.0/go.mod h1:IrR+KzmsdkEizekCStgGor5Mqj4OfAj25REXAqDJ540=
 github.com/faustbrian/go-authentication/v2 v2.0.2-0.20261015052822-d9f5132c7f68 h1:Dzbh18x7aIDc2RKDSYStHtmssiMSDNWMKN3HmGUCsrU=
 github.com/faustbrian/go-authentication/v2 v2.0.2-0.20261015052822-d9f5132c7f68/go.mod h1:3ab0dEi2IOIlvEISAJLPhlJE0TlNO/lGdjU+cjHZmjg=
+github.com/faustbrian/go-authentication/v3 v3.0.1-0.20261130081348-ffad6255d76c h1:irXgscELS3fyj4RQMb9iG/+5pj28xEeX+fCZnFwSH4E=
+github.com/faustbrian/go-authentication/v3 v3.0.1-0.20261130081348-ffad6255d76c/go.mod h1:/WR+t/pTmCfXbFQBA82+Sg9i4IoUco4y5tJ3sd0fL74=
 github.com/faustbrian/go-authorization/v3 v3.0.1-0.20261015052455-a55bbebb1060 h1:3YN3ZyLKlU+Qo7fh0XczJwqpXW59tmP1ZfAR33Eh67c=
 github.com/faustbrian/go-authorization/v3 v3.0.1-0.20261015052455-a55bbebb1060/go.mod h1:1CrqZmsebZ1miA3k8hitH0g2fCSHuzdsmSoCRJ58zfw=
 github.com/faustbrian/go-cache/v2 v2.0.0 h1:I/e1YaZzs4DMFmqyvOs/kG8U/env6/5ZH+5H9o8/ba0=
@@ -51,8 +53,12 @@ github.com/faustbrian/go-identifier v1.0.0 h1:5lXZbS2wK4NelWv4ekRocwOwjkWt1ch/nh
 github.com/faustbrian/go-identifier v1.0.0/go.mod h1:Q2yS7Hk4N4i9Wd3OmPQGh657SHtA1IjvtT4PllphNlY=
 github.com/faustbrian/go-identity v0.0.0-20261129092312-f370cdad9923 h1:b5u84/jO7KtVZT8HCpRLGXh2TLiDg1lY0M+nHP19sbA=
 github.com/faustbrian/go-identity v0.0.0-20261129092312-f370cdad9923/go.mod h1:CaT22sYyoJNiv7Dk9qMNHsDon97tytbbpjMq7/2ztcM=
+github.com/faustbrian/go-identity v0.0.0-20261203192224-25c0bda8e3f0 h1:fsyBdLmAATWtIyuLfv9vH9bCnpkvpRaLmRrlC7wQ6xM=
+github.com/faustbrian/go-identity v0.0.0-20261203192224-25c0bda8e3f0/go.mod h1:rQVYCYlE7Yqc2aXGqHaOyVUsKECbBZOZVNJqEM4AmH4=
 github.com/faustbrian/go-identity/postgres v0.0.0-20261130013621-5dd6c427d54f h1:56MYbCDzecJ6N2ADmPVKbNMNjEGIJ5NjxiJCoq9irLg=
 github.com/faustbrian/go-identity/postgres v0.0.0-20261130013621-5dd6c427d54f/go.mod h1:2se0pU/UH8LwiF7kP2TWfBCYFYuJq1TXPb47soXnwRM=
+github.com/faustbrian/go-identity/postgres v0.0.0-20261204025439-06f2d65fe001 h1:JqXGoqdL18/BliVmLzJiFpJsNP8ICIwMrU6FCWVgLoY=
+github.com/faustbrian/go-identity/postgres v0.0.0-20261204025439-06f2d65fe001/go.mod h1:0ehE31WxAJcMvY6QfMKxg5hL/iZnuKv8YMDGjeKqGmM=
 github.com/faustbrian/go-jsonrpc v1.1.1 h1:vxUzoj5o2CvlXtQDRKbyb8aP9FXvE+j937jEWMARORc=
 github.com/faustbrian/go-jsonrpc v1.1.1/go.mod h1:thOSBE3KGGNbPHY/OcreIcDPwusQ273v61n6TlmJdxE=
 github.com/faustbrian/go-migrations/v2 v2.0.0 h1:ipOKc3CA0p8vL5GPVh6xISQUfLiPCBfD6nT8stuWfUo=
@@ -63,6 +69,8 @@ github.com/faustbrian/go-password/v2 v2.0.2-0.20261015050515-4eb0fefa60ff h1:8BI
 github.com/faustbrian/go-password/v2 v2.0.2-0.20261015050515-4eb0fefa60ff/go.mod h1:Tqc83xc8RVAsi6JAW3dkKM1OFVos7cfayeNHBbWstsA=
 github.com/faustbrian/go-postgres v1.1.1-0.20260912090843-61261695bcc7 h1:yYXsPBwz+mm8JMdWfl+DcTdeD52C/zlBW2H4Tb40gKk=
 github.com/faustbrian/go-postgres v1.1.1-0.20260912090843-61261695bcc7/go.mod h1:1BN8d6pyyD063irAOXCGiU6Pr1kCLILnetE1UA6hoow=
+github.com/faustbrian/go-secret-envelope/v2 v2.0.1 h1:1GHj2WZhKZihdhlbsU12o7T5kaA9z7IOy/1RQGu3RhA=
+github.com/faustbrian/go-secret-envelope/v2 v2.0.1/go.mod h1:X8VgGx/HsaHif3pNbS6A35sYg3SzF1+8A1YIZMd6Lnw=
 github.com/faustbrian/go-service v1.0.0 h1:sxfwxfsHxD2EjsDthb+u29xpp3qMtUSu/LT5lPd8e4Q=
 github.com/faustbrian/go-service v1.0.0/go.mod h1:2klNLQJfgrbRX2N41iLSEPVFwLmyg4nMVQ+kWZZudAc=
 github.com/felixge/httpsnoop v1.0.4 h1:NFTV2Zj1bL4mc9sqWACXbQFVBBg2W3GPvqp8/ESS2Wg=

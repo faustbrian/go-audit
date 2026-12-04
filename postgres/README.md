@@ -256,6 +256,23 @@ defaults change. A commit-unknown result is not success; use `Load` or retry
 `Initialize` to read durable state. The startup grant provides neither update
 nor reset permission, and it should not be used by ordinary requests.
 
+After migration 9, apply
+`RetentionPolicyRevisionPrivilegeSQL(roles, bootstrapRole, "")` before using
+the updated adapter with an existing startup credential. This grants only
+revision reads and does not require an online updater. The adapter will not
+fall back to the bootstrap settings when it cannot read revisions.
+
+To select online updates, pass a separate updater role instead of the empty
+string. The generator does not grant Writer membership; provision it for the
+updater's required audit. Revisions commit through the Identity coordinator,
+not through the startup store. Ordinary audit roles cannot append, update or
+erase revisions through these grants.
+
+Upgrade every process that reads or applies retention policy before enabling
+an online updater. Older adapters read only bootstrap version 1 and would
+ignore accepted revisions. Once a revision is accepted, even if it is not
+active yet, do not roll readers back to a bootstrap-only adapter.
+
 ## Security, performance, and operational boundaries
 
 Redact records before persistence; never store credentials, unrestricted

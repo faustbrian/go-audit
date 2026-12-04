@@ -65,6 +65,33 @@ GRANT INSERT (singleton, version, standard_nanoseconds, protected_nanoseconds, i
 `, safeBootstrap, safeBootstrap, safeBootstrap), nil
 }
 
+// RetentionPolicyRevisionPrivilegeSQL extends the startup credential's read
+// access after the revision migration. An empty updater selects read-only
+// adoption. Otherwise, a separate online updater receives only the policy
+// reads and append columns it needs.
+// Apply after PrivilegeSQL and RetentionPolicyBootstrapPrivilegeSQL. This
+// does not grant role membership, replace authorization, or grant policy
+// changes to ordinary audit credentials. Provision Writer membership for
+// the online updater separately so it can also persist the required audit.
+func RetentionPolicyRevisionPrivilegeSQL(roles RoleNames, bootstrap, updater string) (string, error) {
+	if updater == "" {
+		if err := validateDeploymentRoles(roles.Writer, roles.Reader, roles.Retention, bootstrap); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("GRANT SELECT ON audit.retention_policy_revisions TO %s;\n", pgx.Identifier{bootstrap}.Sanitize()), nil
+	}
+	if err := validateDeploymentRoles(roles.Writer, roles.Reader, roles.Retention, bootstrap, updater); err != nil {
+		return "", err
+	}
+	startup := pgx.Identifier{bootstrap}.Sanitize()
+	online := pgx.Identifier{updater}.Sanitize()
+	return fmt.Sprintf(`GRANT SELECT ON audit.retention_policy_revisions TO %s;
+GRANT USAGE ON SCHEMA audit TO %s;
+GRANT SELECT ON audit.retention_policy, audit.retention_policy_revisions TO %s;
+GRANT INSERT (version, standard_nanoseconds, protected_nanoseconds, effective_at, accepted_at, tenant_id, command_id, audit_event_index, reason) ON audit.retention_policy_revisions TO %s;
+`, startup, online, online, online), nil
+}
+
 func validateDeploymentRoles(names ...string) error {
 	seen := make(map[string]bool, len(names))
 	for _, name := range names {

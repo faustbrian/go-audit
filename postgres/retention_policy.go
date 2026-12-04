@@ -41,7 +41,7 @@ type RetentionPolicyDefaults struct {
 // RetentionPolicy is one database's durable runtime authority, returned by value.
 // Version is positive; initialization creates version 1 only. InitializedAt and
 // InitializationAuditID identify the original atomic protected bootstrap event,
-// not the most recent read. This slice exposes no update, reset, hold or delete.
+// not the most recent read. No reset, hold or record-delete authority is exposed.
 type RetentionPolicy struct {
 	// Version is the durable policy revision, initially 1.
 	Version uint64
@@ -72,16 +72,28 @@ func NewRetentionPolicyStore(pool *pgxpool.Pool) (*RetentionPolicyStore, error) 
 	return &RetentionPolicyStore{pool: pool}, nil
 }
 
-const loadRetentionPolicySQL = `SELECT version::text, standard_nanoseconds,
- protected_nanoseconds, initialized_at, initialization_audit_id
- FROM audit.retention_policy WHERE singleton`
+const loadRetentionPolicySQL = `WITH evaluation AS MATERIALIZED (SELECT clock_timestamp() AS evaluated_at),
+ active AS (
+ SELECT revision.version,revision.standard_nanoseconds,revision.protected_nanoseconds
+ FROM audit.retention_policy_revisions AS revision
+ WHERE revision.effective_at<=(SELECT evaluated_at FROM evaluation)
+ ORDER BY revision.effective_at DESC,revision.version DESC LIMIT 1
+ )
+ SELECT COALESCE(active.version,bootstrap.version)::text,
+ COALESCE(active.standard_nanoseconds,bootstrap.standard_nanoseconds),
+ COALESCE(active.protected_nanoseconds,bootstrap.protected_nanoseconds),
+ bootstrap.initialized_at,bootstrap.initialization_audit_id
+ FROM audit.retention_policy AS bootstrap LEFT JOIN active ON true WHERE bootstrap.singleton`
 
 const insertRetentionPolicySQL = `INSERT INTO audit.retention_policy
  (singleton, version, standard_nanoseconds, protected_nanoseconds, initialized_at, initialization_audit_id)
  VALUES (true, 1, $1, $2, $3, $4)
  ON CONFLICT (singleton) DO NOTHING RETURNING singleton`
 
-// Load reads the exact durable policy without initialization or other mutation.
+// Load selects the active durable policy with one primary-clock evaluation.
+// Future accepted revisions do not apply before their exact effective boundary.
+// Changes affect new evaluations after commit, never records already retained.
+// Initialize and this reader require the revision migration before use.
 // Missing state returns ErrRetentionPolicyNotInitialized. Storage errors expose
 // safe fixed text and errors.Is classifications, never driver diagnostics.
 func (store *RetentionPolicyStore) Load(ctx context.Context) (RetentionPolicy, error) {
@@ -97,7 +109,8 @@ func (store *RetentionPolicyStore) Load(ctx context.Context) (RetentionPolicy, e
 // Initialize inserts version 1 exactly once with its required protected system
 // bootstrap event in the same transaction. Concurrent starts converge on one
 // committed row; losing starts and every later call return that exact policy
-// without an event or configuration overwrite. Invalid defaults fail closed.
+// without an event or configuration overwrite. Existing online revisions are
+// selected by primary time, never overwritten from defaults. Invalid defaults fail closed.
 //
 // The event is constructed only by this owner with a random identity retained in
 // the policy, database transition time, exact defaults and initialization reason.

@@ -184,6 +184,18 @@ func TestRetentionPolicyBootstrapStorage(t *testing.T) {
 			t.Fatal(err)
 		}
 		bootstrap := retentionPolicyTestStore(t, retentionPolicyTestRolePool(t, pool, bootstrapRole))
+		// Once revision storage is installed, an older credential must not
+		// silently fall back to bootstrap settings it can no longer verify.
+		if stale, err := bootstrap.Initialize(ctx, retentionPolicyTestDefaults()); err == nil || stale != (RetentionPolicy{}) {
+			t.Fatal("startup silently ignored revision read authority")
+		}
+		grants, err = RetentionPolicyRevisionPrivilegeSQL(roles, bootstrapRole, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, grants); err != nil {
+			t.Fatal(err)
+		}
 		policy, err := bootstrap.Initialize(ctx, retentionPolicyTestDefaults())
 		if err != nil {
 			t.Fatal(err)
@@ -200,6 +212,53 @@ func TestRetentionPolicyBootstrapStorage(t *testing.T) {
 
 func retentionPolicyTestDefaults() RetentionPolicyDefaults {
 	return RetentionPolicyDefaults{Standard: 365 * 24 * time.Hour, Protected: 400 * 24 * time.Hour}
+}
+
+func TestRetentionPolicyRevisionPrivilegeBoundaries(t *testing.T) {
+	ctx, pool := retentionPolicyTestDatabase(t)
+	prefix := pool.Config().ConnConfig.Database
+	roles := RoleNames{Writer: prefix + "_writer", Reader: prefix + "_reader", Retention: prefix + "_retention"}
+	bootstrap, updater := prefix+"_bootstrap", prefix+"_updater"
+	for _, name := range []string{roles.Writer, roles.Reader, roles.Retention, bootstrap, updater} {
+		if _, err := pool.Exec(ctx, "CREATE ROLE "+pgx.Identifier{name}.Sanitize()+" NOLOGIN"); err != nil {
+			t.Fatal("create disposable policy role", err)
+		}
+	}
+	ordinarySQL, err := PrivilegeSQL(roles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	startupSQL, err := RetentionPolicyBootstrapPrivilegeSQL(roles, bootstrap)
+	if err != nil {
+		t.Fatal(err)
+	}
+	revisionSQL, err := RetentionPolicyRevisionPrivilegeSQL(roles, bootstrap, updater)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, ordinarySQL+startupSQL+revisionSQL); err != nil {
+		t.Fatal("install distinct policy grants on migrated PostgreSQL", err)
+	}
+	for _, want := range []struct {
+		role      string
+		read      bool
+		appendRow bool
+	}{
+		{roles.Writer, false, false}, {roles.Reader, false, false}, {roles.Retention, false, false},
+		{bootstrap, true, false}, {updater, true, true},
+	} {
+		var read, appendRow, tableInsert, update, erase, writerMember bool
+		err := pool.QueryRow(ctx, `SELECT has_table_privilege($1,'audit.retention_policy_revisions','SELECT'),
+ has_column_privilege($1,'audit.retention_policy_revisions','version','INSERT'),
+ has_table_privilege($1,'audit.retention_policy_revisions','INSERT'),
+ has_any_column_privilege($1,'audit.retention_policy_revisions','UPDATE'),
+ has_table_privilege($1,'audit.retention_policy_revisions','DELETE'),
+ pg_has_role($1,$2,'MEMBER')`, want.role, roles.Writer).Scan(&read, &appendRow, &tableInsert, &update, &erase, &writerMember)
+		if err != nil || read != want.read || appendRow != want.appendRow || tableInsert || update || erase ||
+			writerMember != (want.role == roles.Writer) {
+			t.Fatal("migration grants exceeded or omitted the scoped policy authority", want.role, err)
+		}
+	}
 }
 
 func retentionPolicyTestStore(t *testing.T, pool *pgxpool.Pool) *RetentionPolicyStore {
@@ -275,7 +334,7 @@ func retentionPolicyTestDatabase(t *testing.T) (context.Context, *pgxpool.Pool) 
 			t.Error("disposable policy database cleanup", err)
 		}
 		// Only this database's unique test-owned roles are removed.
-		roles := []string{name + "_bootstrap", name + "_writer", name + "_reader", name + "_retention"}
+		roles := []string{name + "_bootstrap", name + "_writer", name + "_reader", name + "_retention", name + "_updater"}
 		quotedRoles := make([]string, len(roles))
 		for index, role := range roles {
 			quotedRoles[index] = pgx.Identifier{role}.Sanitize()

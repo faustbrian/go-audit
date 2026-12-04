@@ -20,7 +20,7 @@ func TestAdapterExposesAppendOnlyLeastPrivilegeSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(entries) != 8 ||
+	if len(entries) != 9 ||
 		entries[0].Name() != "000001_create_audit.sql" ||
 		entries[1].Name() != "000002_harden_audit.sql" ||
 		entries[2].Name() != "000003_fixed_role_safety.sql" ||
@@ -28,7 +28,8 @@ func TestAdapterExposesAppendOnlyLeastPrivilegeSchema(t *testing.T) {
 		entries[4].Name() != "000005_identity_command_bindings.sql" ||
 		entries[5].Name() != "000006_identity_recovery_evidence.sql" ||
 		entries[6].Name() != "000007_identity_sso_provider_deletion_acknowledgements.sql" ||
-		entries[7].Name() != "000008_runtime_retention_policy.sql" {
+		entries[7].Name() != "000008_runtime_retention_policy.sql" ||
+		entries[8].Name() != "000009_retention_policy_revisions.sql" {
 		t.Fatalf("migration entries = %#v", entries)
 	}
 	initial, err := fs.ReadFile(files, entries[0].Name())
@@ -179,5 +180,34 @@ func TestRetentionPolicyBootstrapPrivilegeSQLRequiresSeparateDeploymentRole(t *t
 	if strings.Contains(sql, "GRANT UPDATE") || strings.Contains(sql, "GRANT DELETE") || strings.Contains(sql, "append_record") ||
 		!strings.Contains(sql, "GRANT SELECT") || !strings.Contains(sql, "GRANT INSERT (") {
 		t.Fatal("bootstrap grants did not limit the role to loading and inserting policy")
+	}
+}
+
+func TestRetentionPolicyRevisionPrivilegeSQLSeparatesStartupAndOnlineAuthority(t *testing.T) {
+	t.Parallel()
+	roles := auditpostgres.RoleNames{Writer: "audit-writer", Reader: "audit-reader", Retention: "audit-retention"}
+	const bootstrap, updater = `policy"bootstrap`, `policy"updater`
+	for _, invalid := range [][2]string{{"", updater}, {"", ""}, {bootstrap, bootstrap}, {roles.Writer, updater},
+		{bootstrap, roles.Retention}, {bootstrap, roles.Reader}, {bootstrap, "audit_writer"}, {bootstrap, "x\x00y"}} {
+		sql, err := auditpostgres.RetentionPolicyRevisionPrivilegeSQL(roles, invalid[0], invalid[1])
+		if sql != "" || !errors.Is(err, audit.ErrInvalidArgument) {
+			t.Fatal("invalid or shared credential received revision grants", err)
+		}
+	}
+	sql, err := auditpostgres.RetentionPolicyRevisionPrivilegeSQL(roles, bootstrap, updater)
+	if err != nil {
+		t.Fatal("dedicated revision roles rejected", err)
+	}
+	startupOnly, err := auditpostgres.RetentionPolicyRevisionPrivilegeSQL(roles, bootstrap, "")
+	if err != nil || startupOnly != "GRANT SELECT ON audit.retention_policy_revisions TO \"policy\"\"bootstrap\";\n" {
+		t.Fatal("read-only migration must not require or authorize an updater", err)
+	}
+	lines := strings.Split(strings.TrimSpace(sql), "\n")
+	if len(lines) != 4 ||
+		lines[0] != `GRANT SELECT ON audit.retention_policy_revisions TO "policy""bootstrap";` ||
+		lines[1] != `GRANT USAGE ON SCHEMA audit TO "policy""updater";` ||
+		lines[2] != `GRANT SELECT ON audit.retention_policy, audit.retention_policy_revisions TO "policy""updater";` ||
+		lines[3] != `GRANT INSERT (version, standard_nanoseconds, protected_nanoseconds, effective_at, accepted_at, tenant_id, command_id, audit_event_index, reason) ON audit.retention_policy_revisions TO "policy""updater";` {
+		t.Fatalf("unexpected revision grants: %s", sql)
 	}
 }

@@ -6,8 +6,8 @@ require (
 	github.com/faustbrian/go-audit v1.0.0
 	github.com/faustbrian/go-authorization/v3 v3.0.1-0.20261015052455-a55bbebb1060
 	github.com/faustbrian/go-clock v1.2.0
-	github.com/faustbrian/go-identity v0.0.0-20261129092312-f370cdad9923
-	github.com/faustbrian/go-identity/postgres v0.0.0-20261130013621-5dd6c427d54f
+	github.com/faustbrian/go-identity v0.0.0-20261203192224-25c0bda8e3f0
+	github.com/faustbrian/go-identity/postgres v0.0.0-20261204025439-06f2d65fe001
 	github.com/faustbrian/go-postgres v1.1.1-0.20260912090843-61261695bcc7
 	github.com/jackc/pgx/v5 v5.11.0
 	go.uber.org/goleak v1.3.0
@@ -29,10 +29,12 @@ require (
 	github.com/docker/go-units v0.5.0 // indirect
 	github.com/ebitengine/purego v0.10.0 // indirect
 	github.com/faustbrian/go-authentication/v2 v2.0.2-0.20261015052822-d9f5132c7f68 // indirect
+	github.com/faustbrian/go-authentication/v3 v3.0.1-0.20261130081348-ffad6255d76c // indirect
 	github.com/faustbrian/go-capability/v2 v2.0.2-0.20261015044219-caab644d2fec // indirect
 	github.com/faustbrian/go-migrations/v2 v2.0.0 // indirect
 	github.com/faustbrian/go-migrations/v3 v3.0.0-20261001014304-a461b18b6b24 // indirect
 	github.com/faustbrian/go-password/v2 v2.0.2-0.20261015050515-4eb0fefa60ff // indirect
+	github.com/faustbrian/go-secret-envelope/v2 v2.0.1 // indirect
 	github.com/felixge/httpsnoop v1.0.4 // indirect
 	github.com/go-logr/logr v1.4.4 // indirect
 	github.com/go-logr/stdr v1.2.2 // indirect
