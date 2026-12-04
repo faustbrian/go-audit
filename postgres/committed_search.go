@@ -27,7 +27,14 @@ const (
 // canonical resource target (Record.Subject().ID()) of any subject type; it
 // does not infer a related user from an actor, an attribute, or mutable data.
 type IndexedQueryPredicates struct {
-	Actions, ActorIDs, SubjectIDs, ResourceIDs []string
+	// Actions matches application-defined audit actions.
+	Actions []string
+	// ActorIDs matches the exact stored actor identifiers.
+	ActorIDs []string
+	// SubjectIDs matches stored identifiers for canonical user subjects.
+	SubjectIDs []string
+	// ResourceIDs matches stored audited target identifiers of any subject type.
+	ResourceIDs []string
 }
 
 // QueryCommittedIndexed returns a bounded, exact-tenant page in recording
