@@ -245,6 +245,17 @@ encoding must be UTF-8, and migration 4 requires an exclusive enough window to
 validate legacy rows and install the durable acceptance boundary within its
 30-second lock-acquisition bound.
 
+After migration 8, deployments that need a durable runtime retention policy
+can provision a separate startup credential using
+`RetentionPolicyBootstrapPrivilegeSQL(roles, bootstrapRole)` and explicitly
+grant it membership in the audit Writer role. Construct
+`NewRetentionPolicyStore` from its caller-owned pool and call `Initialize`
+with valid startup defaults. The initial policy and its protected audit event
+commit together. Later starts keep and return that policy even if valid
+defaults change. A commit-unknown result is not success; use `Load` or retry
+`Initialize` to read durable state. The startup grant provides neither update
+nor reset permission, and it should not be used by ordinary requests.
+
 ## Security, performance, and operational boundaries
 
 Redact records before persistence; never store credentials, unrestricted

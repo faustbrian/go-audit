@@ -10,6 +10,11 @@
 
 ### Added
 
+- Initialize the durable audit retention policy once through an explicitly
+  privileged startup store. The policy and its protected bootstrap event
+  commit together; later startups load the existing policy without replacing
+  it with configuration defaults.
+
 - Seal the native SCIM connection deletion audit acknowledgement only after
   verifying the original protected audit identity in borrowed Work. The
   SCIM owner persists the returned signed checkpoint atomically.

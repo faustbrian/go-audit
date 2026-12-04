@@ -28,18 +28,8 @@ type RoleNames struct {
 // reserved fixed names. Identifiers are quoted, but SQL is only returned, never
 // executed; existing grants, ownership and role memberships are not audited or revoked.
 func PrivilegeSQL(roles RoleNames) (string, error) {
-	values := []string{roles.Writer, roles.Reader, roles.Retention}
-	reserved := map[string]struct{}{"audit_writer": {}, "audit_reader": {}, "audit_retention": {}}
-	for _, value := range values {
-		if value == "" || len(value) > 63 || !utf8.ValidString(value) || strings.IndexByte(value, 0) >= 0 {
-			return "", fmt.Errorf("%w: PostgreSQL role names must be bounded", audit.ErrInvalidArgument)
-		}
-		if _, exists := reserved[value]; exists {
-			return "", fmt.Errorf("%w: PostgreSQL roles must be deployment-specific", audit.ErrInvalidArgument)
-		}
-	}
-	if roles.Writer == roles.Reader || roles.Writer == roles.Retention || roles.Reader == roles.Retention {
-		return "", fmt.Errorf("%w: PostgreSQL roles must be distinct", audit.ErrInvalidArgument)
+	if err := validateDeploymentRoles(roles.Writer, roles.Reader, roles.Retention); err != nil {
+		return "", err
 	}
 	writer := pgx.Identifier{roles.Writer}.Sanitize()
 	reader := pgx.Identifier{roles.Reader}.Sanitize()
@@ -56,4 +46,39 @@ GRANT SELECT ON audit.records TO %s;
 GRANT INSERT, SELECT ON audit.retention_events TO %s;
 GRANT EXECUTE ON FUNCTION audit.prune_record(text, bytea) TO %s;
 `, writer, reader, retention, writer, writer, writer, reader, retention, retention, retention), nil
+}
+
+// RetentionPolicyBootstrapPrivilegeSQL grants a separate startup role access
+// to load or initialize the policy after the policy migration. It neither
+// grants role membership nor authorizes policy changes. To let initialization
+// append its required audit in the same transaction, explicitly provision
+// the startup credential with Writer membership. Do not reuse the credential
+// for normal runtime requests.
+func RetentionPolicyBootstrapPrivilegeSQL(roles RoleNames, bootstrap string) (string, error) {
+	if err := validateDeploymentRoles(roles.Writer, roles.Reader, roles.Retention, bootstrap); err != nil {
+		return "", err
+	}
+	safeBootstrap := pgx.Identifier{bootstrap}.Sanitize()
+	return fmt.Sprintf(`GRANT USAGE ON SCHEMA audit TO %s;
+GRANT SELECT ON audit.retention_policy TO %s;
+GRANT INSERT (singleton, version, standard_nanoseconds, protected_nanoseconds, initialized_at, initialization_audit_id) ON audit.retention_policy TO %s;
+`, safeBootstrap, safeBootstrap, safeBootstrap), nil
+}
+
+func validateDeploymentRoles(names ...string) error {
+	seen := make(map[string]bool, len(names))
+	for _, name := range names {
+		if name == "" || len(name) > 63 || !utf8.ValidString(name) || strings.IndexByte(name, 0) >= 0 {
+			return fmt.Errorf("%w: PostgreSQL role names must be bounded", audit.ErrInvalidArgument)
+		}
+		switch name {
+		case "audit_writer", "audit_reader", "audit_retention":
+			return fmt.Errorf("%w: PostgreSQL roles must be deployment-specific", audit.ErrInvalidArgument)
+		}
+		if seen[name] {
+			return fmt.Errorf("%w: PostgreSQL roles must be distinct", audit.ErrInvalidArgument)
+		}
+		seen[name] = true
+	}
+	return nil
 }

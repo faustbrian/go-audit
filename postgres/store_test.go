@@ -156,3 +156,27 @@ func TestPrivilegeSQLRequiresDistinctDeploymentSpecificRoles(t *testing.T) {
 		}
 	}
 }
+
+func TestRetentionPolicyBootstrapPrivilegeSQLRequiresSeparateDeploymentRole(t *testing.T) {
+	t.Parallel()
+	roles := auditpostgres.RoleNames{Writer: "audit-writer", Reader: "audit-reader", Retention: "audit-retention"}
+	for _, bootstrap := range []string{"", roles.Writer, roles.Reader, roles.Retention, "audit_writer", "audit_reader", "audit_retention", strings.Repeat("x", 64), "bad\x00name"} {
+		if sql, err := auditpostgres.RetentionPolicyBootstrapPrivilegeSQL(roles, bootstrap); sql != "" || !errors.Is(err, audit.ErrInvalidArgument) {
+			t.Fatal("an invalid or shared role received bootstrap policy privileges", err)
+		}
+	}
+	const bootstrap = `local-policy"bootstrap`
+	sql, err := auditpostgres.RetentionPolicyBootstrapPrivilegeSQL(roles, bootstrap)
+	if err != nil {
+		t.Fatal("dedicated bootstrap role rejected", err)
+	}
+	for _, grant := range strings.Split(strings.TrimSpace(sql), "\n") {
+		if !strings.HasSuffix(grant, ` TO "local-policy""bootstrap";`) {
+			t.Fatal("bootstrap policy grants changed another role or chose a membership")
+		}
+	}
+	if strings.Contains(sql, "GRANT UPDATE") || strings.Contains(sql, "GRANT DELETE") || strings.Contains(sql, "append_record") ||
+		!strings.Contains(sql, "GRANT SELECT") || !strings.Contains(sql, "GRANT INSERT (") {
+		t.Fatal("bootstrap grants did not limit the role to loading and inserting policy")
+	}
+}
