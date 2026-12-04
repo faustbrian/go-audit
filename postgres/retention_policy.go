@@ -32,7 +32,10 @@ const (
 // Neither zero, unset nor reset is supported. Initializing an existing policy
 // validates these defaults but does not apply them or change durable state.
 type RetentionPolicyDefaults struct {
-	Standard, Protected time.Duration
+	// Standard is the default retention duration for standard records.
+	Standard time.Duration
+	// Protected is the default retention duration for protected records.
+	Protected time.Duration
 }
 
 // RetentionPolicy is one database's durable runtime authority, returned by value.
@@ -40,9 +43,15 @@ type RetentionPolicyDefaults struct {
 // InitializationAuditID identify the original atomic protected bootstrap event,
 // not the most recent read. This slice exposes no update, reset, hold or delete.
 type RetentionPolicy struct {
-	Version               uint64
-	Standard, Protected   time.Duration
-	InitializedAt         time.Time
+	// Version is the durable policy revision, initially 1.
+	Version uint64
+	// Standard is the durable retention duration for standard records.
+	Standard time.Duration
+	// Protected is the durable retention duration for protected records.
+	Protected time.Duration
+	// InitializedAt is the original database initialization time in UTC.
+	InitializedAt time.Time
+	// InitializationAuditID identifies the original protected bootstrap event.
 	InitializationAuditID string
 }
 
