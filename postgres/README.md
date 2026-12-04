@@ -218,6 +218,20 @@ results and export callbacks are bounded, ordered, and
 closed before return. See the [package API](https://pkg.go.dev/github.com/faustbrian/go-audit/postgres)
 and [adapter documentation index](docs/README.md) for the detailed contracts.
 
+Use `QueryCommitted` for exact-tenant pagination that excludes records not
+committed when the first page opened. Start with a zero handle; on each
+continuation pass the returned handle, `Page.Next`, and unchanged filters and
+page limit. The five-minute snapshot does not keep a transaction open, and
+retention can still remove records. An expired or unavailable handle requires
+a new traversal. `Query` retains its existing allocation-watermark behavior.
+
+Apply migration 10 before calling `QueryCommitted`, then provision only the
+selected audit-reader role with `CommittedQueryPrivilegeSQL`. It grants
+execution of the two lease routines, not their table, audit writes, or
+authorization. Use a primary pool that can open a read-write transaction to
+save a lease; a read-only replica cannot serve this API. Existing readers
+and writers continue using their prior grants.
+
 ## PostgreSQL setup and operations
 
 For a fresh database, execute `FreshInstallPreflightSQL()` and every embedded

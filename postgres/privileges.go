@@ -48,6 +48,20 @@ GRANT EXECUTE ON FUNCTION audit.prune_record(text, bytea) TO %s;
 `, writer, reader, retention, writer, writer, writer, reader, retention, retention, retention), nil
 }
 
+// CommittedQueryPrivilegeSQL lets the selected audit reader open and read
+// bounded snapshot leases, without direct access to their table. Apply after
+// PrivilegeSQL and the committed-query migration; existing readers need not
+// receive these grants unless they use QueryCommitted.
+func CommittedQueryPrivilegeSQL(roles RoleNames) (string, error) {
+	if err := validateDeploymentRoles(roles.Writer, roles.Reader, roles.Retention); err != nil {
+		return "", err
+	}
+	reader := pgx.Identifier{roles.Reader}.Sanitize()
+	return fmt.Sprintf(`GRANT EXECUTE ON FUNCTION audit.save_committed_query_snapshot(uuid, bytea, pg_snapshot, bigint, timestamptz) TO %s;
+GRANT EXECUTE ON FUNCTION audit.read_committed_query_snapshot(uuid, bytea) TO %s;
+`, reader, reader), nil
+}
+
 // RetentionPolicyBootstrapPrivilegeSQL grants a separate startup role access
 // to load or initialize the policy after the policy migration. It neither
 // grants role membership nor authorizes policy changes. To let initialization

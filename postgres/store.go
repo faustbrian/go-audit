@@ -316,7 +316,8 @@ func insert(ctx context.Context, tx pgx.Tx, value preparedRecord) (audit.AppendS
 
 // Query returns one bounded page ordered by recording time then record ID. It
 // conveys no read authorization and closes database rows on every path. Fresh
-// queries capture an acceptance watermark; continuations exclude later accepts.
+// queries capture a sequence allocation watermark, not commit visibility. Use
+// QueryCommitted for pagination that excludes initially uncommitted rows.
 // Persisted canonical SHA-256 and schema-v1 bytes are checked before exposure,
 // but this unkeyed digest is not chain authentication. Page slices are caller-owned.
 func (store *Store) Query(ctx context.Context, query audit.Query) (audit.Page, error) {
@@ -326,7 +327,11 @@ func (store *Store) Query(ctx context.Context, query audit.Query) (audit.Page, e
 	if err := ctx.Err(); err != nil {
 		return audit.Page{}, err
 	}
-	rows, err := store.queryRows(ctx, query, int(query.Limit())+1)
+	return store.queryPage(ctx, store.pool, query, nil)
+}
+
+func (store *Store) queryPage(ctx context.Context, db queryExecutor, query audit.Query, cut *committedQueryCut) (audit.Page, error) {
+	rows, err := fetchQueryRows(ctx, db, query, int(query.Limit())+1, cut)
 	if err != nil {
 		return audit.Page{}, err
 	}
@@ -443,11 +448,24 @@ func consumeSafely(consume func(audit.Record) error, record audit.Record) (err e
 }
 
 func (store *Store) queryRows(ctx context.Context, query audit.Query, limit int) (pgx.Rows, error) {
+	return fetchQueryRows(ctx, store.pool, query, limit, nil)
+}
+
+type queryExecutor interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+func fetchQueryRows(ctx context.Context, db queryExecutor, query audit.Query, limit int, cut *committedQueryCut) (pgx.Rows, error) {
 	var statement strings.Builder
 	args := make([]any, 0, 13)
-	if query.After().Snapshot() == 0 {
+	switch {
+	case cut != nil:
+		// NULL is reserved for rows already committed at migration cutover.
+		statement.WriteString("SELECT canonical_record, canonical_sha256, $1::bigint FROM audit.records WHERE accepted_order <= $1 AND (accepted_xid IS NULL OR pg_visible_in_snapshot(accepted_xid, $2::pg_snapshot))")
+		args = append(args, cut.watermark, cut.visibility)
+	case query.After().Snapshot() == 0:
 		statement.WriteString("SELECT canonical_record, canonical_sha256, snapshot.watermark FROM audit.records CROSS JOIN (SELECT COALESCE(MAX(accepted_order), 0) AS watermark FROM audit.records) AS snapshot WHERE accepted_order <= snapshot.watermark")
-	} else {
+	default:
 		statement.WriteString("SELECT canonical_record, canonical_sha256, snapshot.watermark FROM audit.records CROSS JOIN (SELECT $1::bigint AS watermark) AS snapshot WHERE accepted_order <= snapshot.watermark")
 		args = append(args, query.After().Snapshot())
 	}
@@ -490,7 +508,7 @@ func (store *Store) queryRows(ctx context.Context, query audit.Query, limit int)
 	}
 	mark := placeholder()
 	add(" ORDER BY recorded_at, record_id LIMIT "+mark, limit)
-	rows, err := store.pool.Query(ctx, statement.String(), args...)
+	rows, err := db.Query(ctx, statement.String(), args...)
 	if err != nil {
 		return nil, &databaseError{operation: "query", cause: err}
 	}

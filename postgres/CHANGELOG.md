@@ -10,6 +10,9 @@
 
 ### Added
 
+- Offer commit-visible pagination with `QueryCommitted`. Migration 10 stamps
+  new records without rewriting history and adds optional snapshot grants.
+
 - Offer an exact native authority guard for online retention policy updates.
   The original caller is checked before policy writes and again at commit.
 
