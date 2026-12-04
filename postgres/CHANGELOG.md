@@ -10,6 +10,10 @@
 
 ### Added
 
+- Keep a resumable snapshot for a nonempty export page, even when it is the
+  last page. A consumer can stop at its byte limit and resume after the last
+  record it consumed without changing ordinary Search or List pagination.
+
 - Commit sealed investigation intent and its original protected search/list
   audit atomically. Migration 11 adds only a new custody table and explicit
   optional commit/read/prune grants; exact retries preserve the 24-hour expiry.

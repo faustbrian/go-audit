@@ -31,6 +31,13 @@ type committedQueryCut struct {
 	watermark  int64
 }
 
+type committedQueryPurpose uint8
+
+const (
+	committedQueryOrdinary committedQueryPurpose = iota
+	committedQueryExport
+)
+
 const captureCommittedQueryCut = `WITH cut AS (SELECT pg_current_snapshot()::text AS visibility)
 SELECT CASE WHEN octet_length(visibility) <= 65536 THEN visibility END,
        COALESCE((SELECT MAX(accepted_order) FROM audit.records), 0), pg_postmaster_start_time()
@@ -50,31 +57,42 @@ func (store *Store) QueryCommitted(ctx context.Context, query audit.Query, handl
 }
 
 func (store *Store) queryCommitted(ctx context.Context, query audit.Query, handle QuerySnapshotHandle, indexed *IndexedQueryPredicates) (audit.Page, QuerySnapshotHandle, error) {
+	result, err := store.queryCommittedPage(ctx, query, handle, indexed, committedQueryOrdinary)
+	return result.Page, result.Handle, err
+}
+
+func (store *Store) queryCommittedPage(ctx context.Context, query audit.Query, handle QuerySnapshotHandle, indexed *IndexedQueryPredicates, purpose committedQueryPurpose) (CommittedExportPage, error) {
 	if store == nil || store.pool == nil || ctx == nil || !query.Valid() || query.Tenant().Mode() != audit.TenantScopeExact {
-		return audit.Page{}, QuerySnapshotHandle{}, fmt.Errorf("%w: committed PostgreSQL query", audit.ErrInvalidArgument)
+		return CommittedExportPage{}, fmt.Errorf("%w: committed PostgreSQL query", audit.ErrInvalidArgument)
 	}
 	first := handle == (QuerySnapshotHandle{})
 	if first != query.After().IsZero() || !first && query.After().Snapshot() == 0 {
-		return audit.Page{}, QuerySnapshotHandle{}, ErrQuerySnapshotInvalid
+		return CommittedExportPage{}, ErrQuerySnapshotInvalid
 	}
 	if err := ctx.Err(); err != nil {
-		return audit.Page{}, QuerySnapshotHandle{}, err
+		return CommittedExportPage{}, err
 	}
 	binding, err := committedQueryBinding(query)
 	if err != nil {
-		return audit.Page{}, QuerySnapshotHandle{}, err
+		return CommittedExportPage{}, err
 	}
 	if indexed != nil {
 		binding, err = committedIndexedQueryBinding(binding, *indexed)
 		if err != nil {
-			return audit.Page{}, QuerySnapshotHandle{}, err
+			return CommittedExportPage{}, err
 		}
+	}
+	if purpose == committedQueryExport {
+		digest := sha256.New()
+		_, _ = digest.Write([]byte("audit/postgres/query-committed-export/v1\x00"))
+		_, _ = digest.Write(binding[:])
+		binding = [32]byte(digest.Sum(nil))
 	}
 	// Keep each page on one primary. READ COMMITTED gives the lease admission
 	// function an up-to-date view after it obtains its short admission lock.
 	tx, err := store.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
-		return audit.Page{}, QuerySnapshotHandle{}, &databaseError{operation: "begin committed query", cause: err}
+		return CommittedExportPage{}, &databaseError{operation: "begin committed query", cause: err}
 	}
 	defer func() { _ = rollback(ctx, tx) }()
 	var cut committedQueryCut
@@ -82,47 +100,57 @@ func (store *Store) queryCommitted(ctx context.Context, query audit.Query, handl
 	if first {
 		var visible *string
 		if err := tx.QueryRow(ctx, captureCommittedQueryCut).Scan(&visible, &cut.watermark, &epoch); err != nil {
-			return audit.Page{}, QuerySnapshotHandle{}, &databaseError{operation: "capture committed query", cause: err}
+			return CommittedExportPage{}, &databaseError{operation: "capture committed query", cause: err}
 		}
 		if visible == nil {
-			return audit.Page{}, QuerySnapshotHandle{}, ErrQuerySnapshotUnavailable
+			return CommittedExportPage{}, ErrQuerySnapshotUnavailable
 		}
 		cut.visibility = *visible
 	} else {
 		row := tx.QueryRow(ctx, "SELECT visibility, watermark FROM audit.read_committed_query_snapshot($1, $2)", snapshotUUID(handle), binding[:])
 		if err := row.Scan(&cut.visibility, &cut.watermark); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
-				return audit.Page{}, QuerySnapshotHandle{}, ErrQuerySnapshotInvalid
+				return CommittedExportPage{}, ErrQuerySnapshotInvalid
 			}
-			return audit.Page{}, QuerySnapshotHandle{}, &databaseError{operation: "load committed query", cause: err}
+			return CommittedExportPage{}, &databaseError{operation: "load committed query", cause: err}
 		}
 		if cut.watermark < 1 || uint64(cut.watermark) != query.After().Snapshot() {
-			return audit.Page{}, QuerySnapshotHandle{}, ErrQuerySnapshotInvalid
+			return CommittedExportPage{}, ErrQuerySnapshotInvalid
 		}
 	}
 	page, err := store.queryPage(ctx, tx, query, &cut, indexed)
 	if err != nil {
-		return audit.Page{}, QuerySnapshotHandle{}, err
+		return CommittedExportPage{}, err
 	}
-	if page.Next.IsZero() {
+	retainSnapshot := !page.Next.IsZero()
+	if purpose == committedQueryExport {
+		// An exporter can reach its byte or record ceiling before consuming a
+		// terminal page, so every returned row still needs a resumable cut.
+		retainSnapshot = len(page.Records) > 0
+	}
+	if !retainSnapshot {
 		handle = QuerySnapshotHandle{}
 	} else if first {
 		if _, err := rand.Read(handle[:]); err != nil || handle == (QuerySnapshotHandle{}) {
-			return audit.Page{}, QuerySnapshotHandle{}, ErrQuerySnapshotUnavailable
+			return CommittedExportPage{}, ErrQuerySnapshotUnavailable
 		}
 		var saved bool
 		if err := tx.QueryRow(ctx, "SELECT audit.save_committed_query_snapshot($1, $2, $3::pg_snapshot, $4, $5)",
 			snapshotUUID(handle), binding[:], cut.visibility, cut.watermark, epoch).Scan(&saved); err != nil {
-			return audit.Page{}, QuerySnapshotHandle{}, &databaseError{operation: "retain committed query", cause: err}
+			return CommittedExportPage{}, &databaseError{operation: "retain committed query", cause: err}
 		}
 		if !saved {
-			return audit.Page{}, QuerySnapshotHandle{}, ErrQuerySnapshotUnavailable
+			return CommittedExportPage{}, ErrQuerySnapshotUnavailable
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return audit.Page{}, QuerySnapshotHandle{}, &databaseError{operation: "finish committed query", cause: err}
+		return CommittedExportPage{}, &databaseError{operation: "finish committed query", cause: err}
 	}
-	return page, handle, nil
+	result := CommittedExportPage{Page: page, Handle: handle}
+	if retainSnapshot {
+		result.Watermark = uint64(cut.watermark)
+	}
+	return result, nil
 }
 
 func snapshotUUID(handle QuerySnapshotHandle) pgtype.UUID {
