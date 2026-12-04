@@ -25,14 +25,6 @@ func policyUpdateBinding(t *testing.T) identity.CommandBinding {
 	return identity.CommandBinding{CommandID: id, TenantID: "tenant-a", UserID: "privacy-admin", ActorID: "privacy-admin", ActorKind: authorization.SubjectUser, OperationID: r.Operation.OperationID, PolicyID: "privacy-policy", PolicyVersion: 9, SchemaID: r.Operation.SchemaID, SchemaVersion: r.Operation.SchemaVersion, CorrelationID: string(id), RecordID: "deployment"}
 }
 
-func policyUpdateCaller(binding identity.CommandBinding) authorization.DecisionContext {
-	return authorization.DecisionContext{PolicyRevision: 9, Request: authorization.Request{
-		Subject: authorization.Subject{Kind: binding.ActorKind, ID: authorization.SubjectID(binding.ActorID)},
-		Tenant:  authorization.TenantID(binding.TenantID), Action: authorization.Action(binding.OperationID),
-		Resource: authorization.Resource{Type: "identity.user", ID: authorization.ResourceID(binding.UserID)},
-	}}
-}
-
 func TestRetentionPolicyUpdateNativePreparation(t *testing.T) {
 	phase, err := NewRetentionPolicyUpdateContributor(RetentionPolicyUpdateConfig{Audit: Config{}, Reasons: []string{"retention_alignment"}})
 	if err != nil {

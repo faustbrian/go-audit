@@ -10,12 +10,21 @@ import (
 	"time"
 
 	"github.com/faustbrian/go-audit"
+	"github.com/faustbrian/go-authorization/v3"
 	"github.com/faustbrian/go-clock"
 	identity "github.com/faustbrian/go-identity"
 	kernel "github.com/faustbrian/go-identity/postgres"
 	pgdatabase "github.com/faustbrian/go-postgres"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+func policyUpdateCaller(binding identity.CommandBinding) authorization.DecisionContext {
+	return authorization.DecisionContext{PolicyRevision: 9, Request: authorization.Request{
+		Subject: authorization.Subject{Kind: binding.ActorKind, ID: authorization.SubjectID(binding.ActorID)},
+		Tenant:  authorization.TenantID(binding.TenantID), Action: authorization.Action(binding.OperationID),
+		Resource: authorization.Resource{Type: "identity.user", ID: authorization.ResourceID(binding.UserID)},
+	}}
+}
 
 type policyUpdateTestGraph struct {
 	store       *RetentionPolicyStore
