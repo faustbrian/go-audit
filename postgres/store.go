@@ -327,11 +327,11 @@ func (store *Store) Query(ctx context.Context, query audit.Query) (audit.Page, e
 	if err := ctx.Err(); err != nil {
 		return audit.Page{}, err
 	}
-	return store.queryPage(ctx, store.pool, query, nil)
+	return store.queryPage(ctx, store.pool, query, nil, nil)
 }
 
-func (store *Store) queryPage(ctx context.Context, db queryExecutor, query audit.Query, cut *committedQueryCut) (audit.Page, error) {
-	rows, err := fetchQueryRows(ctx, db, query, int(query.Limit())+1, cut)
+func (store *Store) queryPage(ctx context.Context, db queryExecutor, query audit.Query, cut *committedQueryCut, indexed *IndexedQueryPredicates) (audit.Page, error) {
+	rows, err := fetchQueryRows(ctx, db, query, int(query.Limit())+1, cut, indexed)
 	if err != nil {
 		return audit.Page{}, err
 	}
@@ -448,14 +448,14 @@ func consumeSafely(consume func(audit.Record) error, record audit.Record) (err e
 }
 
 func (store *Store) queryRows(ctx context.Context, query audit.Query, limit int) (pgx.Rows, error) {
-	return fetchQueryRows(ctx, store.pool, query, limit, nil)
+	return fetchQueryRows(ctx, store.pool, query, limit, nil, nil)
 }
 
 type queryExecutor interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 
-func fetchQueryRows(ctx context.Context, db queryExecutor, query audit.Query, limit int, cut *committedQueryCut) (pgx.Rows, error) {
+func fetchQueryRows(ctx context.Context, db queryExecutor, query audit.Query, limit int, cut *committedQueryCut, indexed *IndexedQueryPredicates) (pgx.Rows, error) {
 	var statement strings.Builder
 	args := make([]any, 0, 13)
 	switch {
@@ -489,9 +489,27 @@ func fetchQueryRows(ctx context.Context, db queryExecutor, query audit.Query, li
 			add(" AND "+filter.column+" = "+mark, filter.value)
 		}
 	}
+	if indexed != nil {
+		if len(indexed.Actions) != 0 {
+			add(" AND action = ANY("+placeholder()+"::text[])", indexed.Actions)
+		}
+		if len(indexed.ActorIDs) != 0 {
+			add(" AND actor_id = ANY("+placeholder()+"::text[])", indexed.ActorIDs)
+		}
+		if len(indexed.SubjectIDs) != 0 {
+			add(" AND subject_type = 'user' AND subject_id = ANY("+placeholder()+"::text[])", indexed.SubjectIDs)
+		}
+		if len(indexed.ResourceIDs) != 0 {
+			add(" AND subject_id = ANY("+placeholder()+"::text[])", indexed.ResourceIDs)
+		}
+	}
 	if query.Outcome() != 0 {
 		mark := placeholder()
-		add(" AND outcome = "+mark, query.Outcome())
+		if indexed != nil {
+			add(" AND outcome = "+mark, int16(query.Outcome()))
+		} else {
+			add(" AND outcome = "+mark, query.Outcome())
+		}
 	}
 	if !query.From().IsZero() {
 		mark := placeholder()
@@ -508,6 +526,12 @@ func fetchQueryRows(ctx context.Context, db queryExecutor, query audit.Query, li
 	}
 	mark := placeholder()
 	add(" ORDER BY recorded_at, record_id LIMIT "+mark, limit)
+	if indexed != nil {
+		// Prepared generic plans cannot see the indexed arrays' selectivity.
+		// Use a single unnamed extended query for each indexed page so a
+		// rare target does not scan the tenant to satisfy a generic plan.
+		args = append([]any{pgx.QueryExecModeExec}, args...)
+	}
 	rows, err := db.Query(ctx, statement.String(), args...)
 	if err != nil {
 		return nil, &databaseError{operation: "query", cause: err}

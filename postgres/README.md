@@ -225,7 +225,15 @@ page limit. The five-minute snapshot does not keep a transaction open, and
 retention can still remove records. An expired or unavailable handle requires
 a new traversal. `Query` retains its existing allocation-watermark behavior.
 
-Apply migration 10 before calling `QueryCommitted`, then provision only the
+Use `QueryCommittedIndexed` for searches with explicit bounded recording
+times. Each filter family matches any of its distinct values; multiple
+families must all match. User-subject filters match only records whose
+canonical subject type is `user`; resource filters match the canonical
+audited target regardless of type. An actor or an unrelated attribute is
+never treated as the audited user. Authorize the exact filters before the
+query and check result-field grants before disclosure.
+
+Apply migration 10 before calling either committed query, then provision only the
 selected audit-reader role with `CommittedQueryPrivilegeSQL`. It grants
 execution of the two lease routines, not their table, audit writes, or
 authorization. Use a primary pool that can open a read-write transaction to

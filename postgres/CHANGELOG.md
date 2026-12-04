@@ -10,6 +10,9 @@
 
 ### Added
 
+- Add exact multi-value filters to commit-visible search, with a
+  continuation bound to the normalized filters and original snapshot.
+
 - Offer commit-visible pagination with `QueryCommitted`. Migration 10 stamps
   new records without rewriting history and adds optional snapshot grants.
 

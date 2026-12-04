@@ -46,6 +46,10 @@ FROM cut`
 // terminal page has an empty handle. Provision CommittedQueryPrivilegeSQL
 // after its migration; Query and Export do not need those grants.
 func (store *Store) QueryCommitted(ctx context.Context, query audit.Query, handle QuerySnapshotHandle) (audit.Page, QuerySnapshotHandle, error) {
+	return store.queryCommitted(ctx, query, handle, nil)
+}
+
+func (store *Store) queryCommitted(ctx context.Context, query audit.Query, handle QuerySnapshotHandle, indexed *IndexedQueryPredicates) (audit.Page, QuerySnapshotHandle, error) {
 	if store == nil || store.pool == nil || ctx == nil || !query.Valid() || query.Tenant().Mode() != audit.TenantScopeExact {
 		return audit.Page{}, QuerySnapshotHandle{}, fmt.Errorf("%w: committed PostgreSQL query", audit.ErrInvalidArgument)
 	}
@@ -59,6 +63,12 @@ func (store *Store) QueryCommitted(ctx context.Context, query audit.Query, handl
 	binding, err := committedQueryBinding(query)
 	if err != nil {
 		return audit.Page{}, QuerySnapshotHandle{}, err
+	}
+	if indexed != nil {
+		binding, err = committedIndexedQueryBinding(binding, *indexed)
+		if err != nil {
+			return audit.Page{}, QuerySnapshotHandle{}, err
+		}
 	}
 	// Keep each page on one primary. READ COMMITTED gives the lease admission
 	// function an up-to-date view after it obtains its short admission lock.
@@ -90,7 +100,7 @@ func (store *Store) QueryCommitted(ctx context.Context, query audit.Query, handl
 			return audit.Page{}, QuerySnapshotHandle{}, ErrQuerySnapshotInvalid
 		}
 	}
-	page, err := store.queryPage(ctx, tx, query, &cut)
+	page, err := store.queryPage(ctx, tx, query, &cut, indexed)
 	if err != nil {
 		return audit.Page{}, QuerySnapshotHandle{}, err
 	}
