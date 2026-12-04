@@ -10,6 +10,10 @@
 
 ### Added
 
+- Stage encrypted, bounded audit export results with their protected Identity
+  command. Migration 12 adds exact linked custody with inherited expiry and
+  optional role grants; it does not change ordinary audit records or grants.
+
 - Keep a resumable snapshot for a nonempty export page, even when it is the
   last page. A consumer can stop at its byte limit and resume after the last
   record it consumed without changing ordinary Search or List pagination.

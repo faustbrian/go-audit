@@ -109,6 +109,25 @@ uniformly not found. Authorization and decryption remain the caller's duty.
 `PruneExpiredInvestigationIntents` is a retention-only, indexed skip-locked
 batch of 1..128 expired descriptors, not a scheduler or an audit-record prune.
 
+### Sealed export results (unreleased)
+
+Apply migration 12 and provision `AuditExportArtifactPrivilegeSQL` for the
+selected Identity command writer, dedicated artifact reader, and retention
+role. Existing default grants and audit history are unchanged. Keep the
+schema in place on code rollback; Down refuses to drop artifact custody.
+
+Stage one caller-encrypted manifest and at most 128 ordered encrypted chunks
+inside the original `identity.audit.export` Work. Call
+`CheckAuditExportArtifact` after the required protected export audit is staged
+and before committing. Staging alone is not acknowledgement. The original
+investigator, query, command and distinct export audit are bound to all reads.
+Only a complete artifact with matching protected evidence can be read, and
+expiry is inherited from the original investigation without extension on
+retry. Authenticate and reauthorize the investigator before disclosure;
+this adapter does not grant authorization or encrypt content. The explicit
+retention operation removes expired artifacts in bounded batches without
+pruning audit history or starting a background job.
+
 ## Five-minute quick start
 
 The example assumes the embedded migrations and deployment-specific grants
