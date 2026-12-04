@@ -10,6 +10,9 @@
 
 ### Added
 
+- Offer an exact native authority guard for online retention policy updates.
+  The original caller is checked before policy writes and again at commit.
+
 - Append versioned audit-retention policy revisions through the existing
   Identity transaction. A future revision becomes effective only when the
   primary clock reaches its boundary. Migration 9 preserves the bootstrap

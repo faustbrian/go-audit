@@ -60,7 +60,8 @@ type RetentionPolicyUpdateConfig struct {
 type RetentionPolicyUpdateContributor struct {
 	// IdentityContributor supplies the genuine native audit and recovery owner.
 	*IdentityContributor
-	reasons map[string]struct{}
+	reasons   map[string]struct{}
+	authority RetentionPolicyUpdateAuthority
 }
 
 // NewRetentionPolicyUpdateContributor validates and snapshots a selected native
@@ -165,13 +166,9 @@ func (c *RetentionPolicyUpdateContributor) ApplyFeature(ctx context.Context, w k
 	if err := w.RequireFeatureCommand(ctx, c, command); err != nil {
 		return identity.FeatureReceipt{}, err
 	}
-	binding, registration, lifecycle, err := w.FeatureScope(c)
+	binding, registration, input, err := c.policyUpdateInvocation(w, command)
 	if err != nil {
 		return identity.FeatureReceipt{}, err
-	}
-	spec, input, err := c.decode(command)
-	if err != nil || spec.Binding != binding || registration != kernel.AuditRetentionPolicyUpdateRegistration() || lifecycle.EventType != policyUpdateLifecycle || lifecycle.BeforeVersion != input.ExpectedVersion || lifecycle.AfterVersion != input.ExpectedVersion+1 {
-		return identity.FeatureReceipt{}, invalidPolicyUpdate()
 	}
 	now, err := w.DatabaseTime(ctx)
 	if err != nil {
@@ -180,6 +177,11 @@ func (c *RetentionPolicyUpdateContributor) ApplyFeature(ctx context.Context, w k
 	raw, err := base64.RawURLEncoding.DecodeString(string(binding.CommandID))
 	if err != nil || len(raw) != 16 {
 		return identity.FeatureReceipt{}, invalidPolicyUpdate()
+	}
+	if c.authority != nil {
+		if err := c.authority(ctx, w, c, command); err != nil {
+			return identity.FeatureReceipt{}, err
+		}
 	}
 	count, err := w.Exec(ctx, insertPolicyRevisionSQL, strconv.FormatUint(input.ExpectedVersion, 10), int64(input.Standard), int64(input.Protected), input.EffectiveBoundary.UTC(), now, string(binding.TenantID), raw, int32(0), input.Reason)
 	if err != nil {

@@ -268,6 +268,14 @@ updater's required audit. Revisions commit through the Identity coordinator,
 not through the startup store. Ordinary audit roles cannot append, update or
 erase revisions through these grants.
 
+An authenticated native workflow can register
+`NewGuardedRetentionPolicyUpdateContributor` as the exact audit and feature
+owner. Its guard rechecks current authority on the original command in the
+same PostgreSQL transaction, before the revision insert and again before
+commit. Guard failures roll back provisional effects. The callback receives
+borrowed Work; it must not retain it, renew the original proof, make network
+calls, or write policy state itself.
+
 Upgrade every process that reads or applies retention policy before enabling
 an online updater. Older adapters read only bootstrap version 1 and would
 ignore accepted revisions. Once a revision is accepted, even if it is not
