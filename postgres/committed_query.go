@@ -128,6 +128,14 @@ func (store *Store) queryCommittedPage(ctx context.Context, query audit.Query, h
 		// terminal page, so every returned row still needs a resumable cut.
 		retainSnapshot = len(page.Records) > 0
 	}
+	var watermark uint64
+	if retainSnapshot {
+		accepted := cut.watermark
+		if accepted < 1 {
+			return CommittedExportPage{}, ErrQuerySnapshotUnavailable
+		}
+		watermark = uint64(accepted)
+	}
 	if !retainSnapshot {
 		handle = QuerySnapshotHandle{}
 	} else if first {
@@ -146,11 +154,7 @@ func (store *Store) queryCommittedPage(ctx context.Context, query audit.Query, h
 	if err := tx.Commit(ctx); err != nil {
 		return CommittedExportPage{}, &databaseError{operation: "finish committed query", cause: err}
 	}
-	result := CommittedExportPage{Page: page, Handle: handle}
-	if retainSnapshot {
-		result.Watermark = uint64(cut.watermark)
-	}
-	return result, nil
+	return CommittedExportPage{Page: page, Handle: handle, Watermark: watermark}, nil
 }
 
 func snapshotUUID(handle QuerySnapshotHandle) pgtype.UUID {
