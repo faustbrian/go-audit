@@ -1,0 +1,19 @@
+{
+  "schema_version": 2,
+  "entries": [
+    {
+      "rule_id": "nil-flow",
+      "path": "security_test.go",
+      "message_key": "nil-method-call",
+      "source_fingerprint": "39851829ef9ffa74b16958b70d3ded74310f5420acd595561c51cf422700244e",
+      "count": 1
+    },
+    {
+      "rule_id": "nil-flow",
+      "path": "security_test.go",
+      "message_key": "nil-method-call",
+      "source_fingerprint": "d8cc0125e76dca4ac0c2ff3392be85fd6184b5a19b5db919a630bd7a1ecfc646",
+      "count": 1
+    }
+  ]
+}
