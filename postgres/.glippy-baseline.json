@@ -1,4 +1,12 @@
 {
   "schema_version": 2,
-  "entries": []
+  "entries": [
+    {
+      "rule_id": "context/no-background",
+      "path": "store.go",
+      "message_key": "nobackground",
+      "source_fingerprint": "448d5bbbac3812c82b7318f8ed002252d1b60f89413d14f5b4a07ddcdc319166",
+      "count": 1
+    }
+  ]
 }
