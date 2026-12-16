@@ -2,6 +2,13 @@
   "schema_version": 2,
   "entries": [
     {
+      "rule_id": "context/no-background",
+      "path": "delivery.go",
+      "message_key": "nobackground",
+      "source_fingerprint": "c13acfed7b4118bde0e74c0ea20e56a3f112bf8714a8044e9f39b05ea9729b34",
+      "count": 1
+    },
+    {
       "rule_id": "nil-flow",
       "path": "security_test.go",
       "message_key": "nil-method-call",

@@ -20,9 +20,9 @@ permissions:
 
 jobs:
   ci:
-    uses: faustbrian/go-library-tools/.github/workflows/library-ci.yml@e259fd5e9285ad8d69b35c1bc4c29743d70f5512 # v2.9.1
+    uses: faustbrian/go-library-tools/.github/workflows/library-ci.yml@2e4cbadf9ff46cd170548f9374eeecb19b898749 # v2.13.0
     with:
-      tooling_sha: e259fd5e9285ad8d69b35c1bc4c29743d70f5512
+      tooling_sha: 2e4cbadf9ff46cd170548f9374eeecb19b898749
       source_bootstrap: false
       source_documentation: check
       public_dependencies: true
