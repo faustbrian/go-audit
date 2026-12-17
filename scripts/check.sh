@@ -24,6 +24,9 @@ RACE_MODULES=(all)
 GOSEC_MODULES=(all)
 API_MODULES=(all)
 TEST_TAGS="integration"
+# false runs build, vet and test per module against its own go.mod, for repos
+# whose modules pin versions that cannot share one workspace.
+WORKSPACE=true
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
@@ -43,9 +46,13 @@ done < <(git ls-files -- '*go.mod' ':!:tools/go.mod' ':(exclude,glob)**/testdata
 
 work="$(mktemp -d)"
 trap 'git worktree remove --force "$work/base" 2>/dev/null || true; rm -rf "$work"' EXIT
-export GOWORK="$work/go.work"
-go work init
-for module in "${modules[@]}"; do go work use "$module"; done
+if [[ "$WORKSPACE" == true ]]; then
+  export GOWORK="$work/go.work"
+  go work init
+  for module in "${modules[@]}"; do go work use "$module"; done
+else
+  export GOWORK=off
+fi
 
 steps=("${@:-vet test lint vuln gosec}")
 read -r -a steps <<<"${steps[*]}"
@@ -78,7 +85,9 @@ for module in "${modules[@]}"; do
           config="$work/glippy-${module//\//_}.toml"
           awk '{ print } /^\[analysis\]$/ { print "contract-files = [\".glippy-contracts.toml\"]" }' "$root/.glippy.toml" >"$config"
         fi
-        (cd "$module" && tool glippy lint --config="$config" --reporter=text --color=never ./...) ;;
+        # glippy loads packages offline, so download the module's own
+        # dependencies first.
+        (cd "$module" && GOWORK=off go list -deps -test ./... >/dev/null && tool glippy lint --config="$config" --reporter=text --color=never ./...) ;;
       vuln)
         echo "== $module: govulncheck"
         (cd "$module" && tool govulncheck ./...) ;;
