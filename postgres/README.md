@@ -378,9 +378,3 @@ for integration evidence.
 - [Support](../SUPPORT.md)
 - [Security reporting](../SECURITY.md)
 - [License](LICENSE)
-
-The versioned [Golib ecosystem index](https://github.com/faustbrian/go-library-tools/blob/v2.1.1/docs/ecosystem/README.md)
-explains how independently released modules compose. The
-[persistence and durability family guidance](https://github.com/faustbrian/go-library-tools/blob/v2.1.1/docs/ecosystem/design-language.md#package-families-and-selection)
-places this adapter alongside its storage, migration, idempotency, and outbox
-companions without introducing a framework or umbrella dependency.

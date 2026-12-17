@@ -3,15 +3,14 @@
 [Documentation map](index.md) · [Repository README](../README.md)
 [Next: API and record semantics](api.md)
 
-The released-v1 inventory is preserved in `api/baseline.txt`; the active
-v2 API baseline is `api/v2.txt`. The implementation inventory is the
+The released-v1 API remains available at tag `v1.0.0`; CI compares the
+active v2 API against each pull request's base. The implementation inventory is the
 record and canonical structures in `record.go` and `canonical.go`, the sink and
 delivery contracts in `sink.go` and `delivery.go`, privacy in `privacy.go`,
 query and export in `query.go`, integrity in `integrity.go`, retention in
 `retention.go`, safe observations in `observe.go`, the bounded memory adapter,
 and the separately versioned PostgreSQL store, transaction writer, retention
 administrator, embedded migration, roles, indexes, triggers, and functions.
-`modules.json` and `packages.json` are the release manifest authority.
 
 The cryptographic surface uses only `crypto/sha256`, `crypto/hmac`,
 `crypto/rand`, and constant-time digest comparison from the Go standard
@@ -48,17 +47,15 @@ coverage, viable mutation, benchmarks, security, dependency, documentation,
 API, and clean-consumer gates are release requirements rather than optional
 warnings.
 
-For ordinary development, `make check` and `make ci` select the public
-verifier's bounded local route: deterministic tests and fuzz seeds/corpora,
-affected-target active smoke on changed-source CI, offline documentation and
-API checks, the existing false-compliance claim refusal guard, and one focused
-memory lock-wait cancellation race. They still
-respect the PostgreSQL module's `integration` tag and fixture prerequisites.
-`make check-full` preserves the original full campaigns, including 100-count
-duplicate stress, 25-count high-cardinality soak, public root-v1/adapter-v1
-consumers and both module benchmarks. These published consumers do not certify
-a root-v2 PostgreSQL adapter. See [contributing](../CONTRIBUTING.md#verification)
-for isolated module commands and explicit release rehearsal.
+For ordinary development, `scripts/check.sh` runs the same checks as CI:
+deterministic tests and fuzz seeds/corpora under the race detector, glippy,
+govulncheck and gosec. It sets the PostgreSQL module's `integration` tag and
+needs its fixture prerequisites. CI also runs a fuzz smoke for every target,
+the documentation and false-compliance claim refusal guard, 100-count
+duplicate stress, 25-count high-cardinality soak and the public
+root-v1/adapter-v1 consumers. These published consumers do not certify a
+root-v2 PostgreSQL adapter. See [contributing](../CONTRIBUTING.md#verification)
+for isolated module commands.
 
 Benchmarks measure canonical encoding, redaction, single and atomic batch
 append, fully filtered pagination, streaming export, and chain verification.

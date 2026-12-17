@@ -108,18 +108,12 @@ and [PostgreSQL operations](docs/postgresql.md). The
 [compiler-checked examples](examples_test.go) demonstrate builder, recorder,
 integrity-chain, and export use.
 
-The versioned [Golib ecosystem index](https://github.com/faustbrian/go-library-tools/blob/v2.1.3/docs/ecosystem/README.md)
-and [package-family selection guidance](https://github.com/faustbrian/go-library-tools/blob/v2.1.3/docs/ecosystem/design-language.md#package-families-and-selection)
-describe the shared design language, related packages, and composition rules.
-
 ## Development
 
-Start with standalone `GOWORK=off go test ./...`. The bounded `make check` and
-`make ci` routes consume the public verifier; `make check-full` retains explicit
-full qualification. The tagged PostgreSQL adapter uses Docker-backed fixtures
-even though its manifest declares no shared services. See
-[contributor guidance](CONTRIBUTING.md#verification) for module boundaries,
-focused active fuzzing, optional local mutation and release prerequisites.
+Start with standalone `GOWORK=off go test ./...`. Run `scripts/check.sh` for
+the same checks CI runs. The tagged PostgreSQL adapter uses Docker-backed
+fixtures. See [contributor guidance](CONTRIBUTING.md#verification) for module
+boundaries and focused active fuzzing.
 
 ## License
 
