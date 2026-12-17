@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-temporary="$(mktemp -d "${TMPDIR:-/tmp}/golib-audit-consumer.XXXXXX")"
+temporary="$(mktemp -d "${TMPDIR:-/tmp}/audit-consumer.XXXXXX")"
 cleanup() {
     case "${temporary}" in
-        "${TMPDIR:-/tmp}"/golib-audit-consumer.*)
+        "${TMPDIR:-/tmp}"/audit-consumer.*)
             chmod -R u+w "${temporary}" 2>/dev/null || true
             find "${temporary}" -depth -delete
             ;;

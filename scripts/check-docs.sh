@@ -59,9 +59,7 @@ fi
 source_list="$(mktemp)"
 trap 'rm -f "${source_list}"' EXIT
 if ! git ls-files --cached --others --exclude-standard -z -- \
-    '*.md' '*.go' \
-    ':(exclude).golib-tooling/**' \
-    ':(exclude).verification/**' > "${source_list}"; then
+    '*.md' '*.go' > "${source_list}"; then
     printf 'failed to enumerate repository-owned source files\n' >&2
     exit 1
 fi
