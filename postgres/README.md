@@ -355,7 +355,8 @@ unexpired hold. An expired hold stops protecting records only when a plan or
 prune checks it. Hold writers and pruning share one lock per tenant, so a
 prune never commits around a new hold in its tenant. Pruning runs only under
 READ COMMITTED: `ApplyRetention` selects it, and a direct `prune_record` call
-at another isolation level fails with `ErrRetentionIsolation`.
+at another isolation level fails. Through this package that failure is
+`ErrRetentionIsolation`; a raw SQL caller sees SQLSTATE 25001.
 
 Apply migration 13 before upgrading any process that plans or applies
 retention, because planning now reads the hold function. Then apply

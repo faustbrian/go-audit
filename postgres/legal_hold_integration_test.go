@@ -438,6 +438,10 @@ func TestLegalHoldPruneRequiresReadCommitted(t *testing.T) {
 			t.Fatalf("%s prune = %v, %v", level, deleted, err)
 		}
 	}
+	var absent bool
+	if err := pool.QueryRow(ctx, `SELECT audit.prune_record('absent-record', '\x00'::bytea)`).Scan(&absent); err != nil || absent {
+		t.Fatalf("prune of an absent record = %v, %v", absent, err)
+	}
 	// ApplyRetention selects READ COMMITTED even when the session default
 	// is stricter.
 	config := pool.Config()

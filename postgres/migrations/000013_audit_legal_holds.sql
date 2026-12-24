@@ -107,6 +107,9 @@ BEGIN
             USING ERRCODE = '25001';
     END IF;
     SELECT tenant_id INTO record_tenant_id FROM audit.records WHERE record_id = target_record_id;
+    IF NOT FOUND THEN
+        RETURN false;
+    END IF;
     IF record_tenant_id IS NOT NULL THEN
         PERFORM pg_advisory_xact_lock_shared(hashtextextended('audit.legal_hold_revisions:' || record_tenant_id, 0));
     END IF;
