@@ -1022,10 +1022,18 @@ func TestPostgreSQLBackupRestoreAndReconciliation(t *testing.T) {
 		t.Fatalf("hardened legacy state = order %d, legacy writer usage %t", acceptedOrder, legacyWriterUsage)
 	}
 	// Preserve the populated migration-4 rolling-writer assertions above,
-	// then install the complete schema required by current privilege grants.
-	for _, migration := range []string{"000005_identity_command_bindings.sql", "000006_identity_recovery_evidence.sql"} {
-		if _, err := pool.Exec(ctx, migrationUpSQLFile(t, migration)); err != nil {
-			t.Fatal(err)
+	// then install the complete schema required by current privilege grants
+	// and by retention planning, which reads migration 13's legal holds.
+	laterMigrations, err := fs.ReadDir(auditpostgres.Migrations(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range laterMigrations {
+		if entry.Name() <= "000004_durability_hardening.sql" {
+			continue
+		}
+		if _, err := pool.Exec(ctx, migrationUpSQLFile(t, entry.Name())); err != nil {
+			t.Fatal(entry.Name(), err)
 		}
 	}
 	configureTestRoles(t, ctx, pool, database.DSN())

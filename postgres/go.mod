@@ -6,8 +6,8 @@ require (
 	github.com/faustbrian/go-audit v1.0.0
 	github.com/faustbrian/go-authorization/v3 v3.1.0
 	github.com/faustbrian/go-clock v1.2.1
-	github.com/faustbrian/go-identity v0.0.0-20261214020623-6dd2a7cfe758
-	github.com/faustbrian/go-identity/postgres v0.0.0-20261214020623-6dd2a7cfe758
+	github.com/faustbrian/go-identity v0.0.0-20261224072534-7c6c197c3f5f
+	github.com/faustbrian/go-identity/postgres v0.0.0-20261224072534-7c6c197c3f5f
 	github.com/faustbrian/go-postgres v1.1.1-0.20260912090843-61261695bcc7
 	github.com/jackc/pgx/v5 v5.13.0
 	go.uber.org/goleak v1.3.0
@@ -30,6 +30,7 @@ require (
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/faustbrian/go-authentication/v2 v2.1.0 // indirect
 	github.com/faustbrian/go-authentication/v3 v3.0.1-0.20261130081348-ffad6255d76c // indirect
+	github.com/faustbrian/go-authorization/v5 v5.1.0 // indirect
 	github.com/faustbrian/go-capability/v2 v2.1.0 // indirect
 	github.com/faustbrian/go-migrations/v2 v2.0.0 // indirect
 	github.com/faustbrian/go-migrations/v3 v3.2.2 // indirect

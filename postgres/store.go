@@ -573,6 +573,16 @@ func (failure *databaseError) Is(target error) (matches bool) {
 			matches = false
 		}
 	}()
+	if target == ErrLegalHoldsUnavailable || target == ErrRetentionIsolation {
+		var postgresError *pgconn.PgError
+		if !errors.As(failure.cause, &postgresError) {
+			return false
+		}
+		if target == ErrRetentionIsolation {
+			return postgresError.Code == "25001" && strings.Contains(postgresError.Message, "READ COMMITTED")
+		}
+		return (postgresError.Code == "42883" || postgresError.Code == "42501") && strings.Contains(postgresError.Message, "record_legally_held")
+	}
 	if target == ErrRetryableTransaction {
 		var postgresError *pgconn.PgError
 		return errors.As(failure.cause, &postgresError) &&
