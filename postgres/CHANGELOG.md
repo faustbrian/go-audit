@@ -14,11 +14,14 @@
   Application and deletion recheck every candidate against the policy, so a
   stale or forged plan cannot remove a record still in its retention
   period.
-- `RetentionPolicyRevisionPrivilegeSQL` now grants the Retention role reads
-  of the active policy. Re-apply it before upgrading a process that plans or
-  applies retention.
 
 ### Changed
+
+- Retention planning and application now require an initialized retention
+  policy and refuse with `ErrRetentionPolicyNotInitialized` without one.
+- `RetentionPolicyRevisionPrivilegeSQL` now grants the Retention role reads
+  of the active policy. Re-apply it before upgrading a process that plans or
+  applies retention; without it planning fails on the policy read.
 
 - Check identity recovery plan order against the previous plan's event index
   instead of indexing back into the slice, for the Golib lint floor. Plan
