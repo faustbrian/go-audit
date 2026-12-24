@@ -65,12 +65,17 @@ type fakeTx struct {
 	commitErr      error
 	rollbackErr    error
 	rollbackCalled bool
+	queryRows      pgx.Rows
+	queryErr       error
 }
 
 func (tx *fakeTx) QueryRow(context.Context, string, ...any) pgx.Row {
 	row := tx.rows[tx.rowIndex]
 	tx.rowIndex++
 	return row
+}
+func (tx *fakeTx) Query(context.Context, string, ...any) (pgx.Rows, error) {
+	return tx.queryRows, tx.queryErr
 }
 func (tx *fakeTx) Commit(context.Context) error   { return tx.commitErr }
 func (tx *fakeTx) Rollback(context.Context) error { tx.rollbackCalled = true; return tx.rollbackErr }

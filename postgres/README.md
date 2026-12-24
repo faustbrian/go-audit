@@ -375,14 +375,25 @@ version, administrator and session: that session's repeat replays the
 original receipt, while a refused attempt still leaves the version
 releasable by another session or administrator.
 
+Retention follows the active policy. Both `PlanRetention` and the offline
+path plan a record only once its retention period has passed: it must be
+recorded before the requested cutoff and before database time minus its
+class's duration. A record without a `retention.class` attribute, or with
+exactly `standard`, uses the standard duration and `protected` uses the
+protected one. Any other class is never planned, so an unrecognised class
+cannot fall back to the shorter period. A cutoff later than database time,
+or an uninitialized policy, is refused. `ApplyRetention` checks each
+candidate against the policy active at application and counts one still
+inside its retention period as changed without pruning it. The retention
+role reads the policy through the grant that
+`RetentionPolicyRevisionPrivilegeSQL` now includes; re-apply it before
+upgrading a process that plans or applies retention.
+
 ### Offline retention deletion
 
 Migration 14 adds an offline plan, confirm and delete path for retention, for
-one exact tenant at a time. A record is a candidate only if it is unheld
-and was recorded before both the requested cutoff and its retention class's
-boundary under the active policy (database time minus the standard or
-protected duration), so a record still inside its retention period is never
-planned; a cutoff later than database time is refused. `PlanDeletion`
+one exact tenant at a time. Candidates follow the policy rule above.
+`PlanDeletion`
 freezes a bounded request's candidates, the active policy version and the tenant's legal-hold checkpoint
 under one repeatable snapshot, and stores the plan and its candidates under a
 digest. `ConfirmDeletion` records the plan's single confirmation by a

@@ -345,10 +345,10 @@ func (admin *RetentionAdmin) DeleteRecords(ctx context.Context, digest [32]byte,
 }
 
 // pruneStoredCandidates prunes the stored candidates in [batch.From,
-// batch.To). A candidate whose record lies outside the plan's tenant, or
-// was recorded at or after its retention class's cutoff, aborts the batch as
-// an integrity failure.
-func (admin *RetentionAdmin) pruneStoredCandidates(ctx context.Context, tx pgx.Tx, digest [32]byte, plan storedRetentionPlan, cutoffs *retentionClassCutoffs, batch *RetentionDeletionBatch) error {
+// batch.To). A candidate whose record lies outside the plan's tenant, was
+// recorded at or after its retention class's cutoff, or has an unknown class
+// aborts the batch as an integrity failure.
+func (admin *RetentionAdmin) pruneStoredCandidates(ctx context.Context, tx pgx.Tx, digest [32]byte, plan storedRetentionPlan, cutoffs retentionClassCutoffs, batch *RetentionDeletionBatch) error {
 	rows, err := tx.Query(ctx, `SELECT record_id, record_digest FROM audit.retention_deletion_candidates
  WHERE plan_digest = $1 AND candidate_index >= $2 AND candidate_index < $3 ORDER BY candidate_index`, digest[:], batch.From, batch.To)
 	if err != nil {
@@ -376,7 +376,7 @@ func (admin *RetentionAdmin) pruneStoredCandidates(ctx context.Context, tx pgx.T
 	}
 	for _, c := range list {
 		var inScope, held bool
-		err := tx.QueryRow(ctx, `SELECT tenant_id = $2 AND recorded_at < CASE WHEN `+retentionClassSQL+` = 'protected' THEN $4::timestamptz ELSE $3::timestamptz END,
+		err := tx.QueryRow(ctx, `SELECT tenant_id = $2 AND `+retentionEligibleSQL(3, 4)+`,
  audit.record_legally_held(tenant_id, record_id, recorded_at, action, now()) OR COALESCE((
  SELECT event_kind FROM audit.retention_events WHERE record_id = candidate.record_id ORDER BY accepted_order DESC LIMIT 1), 'release') = 'hold'
  FROM audit.records AS candidate WHERE candidate.record_id = $1`, c.id, plan.tenant, cutoffs.standard, cutoffs.protected).Scan(&inScope, &held)
@@ -464,8 +464,8 @@ func appendDeletionAudit(ctx context.Context, tx pgx.Tx, p preparedRecord) error
 // retentionCutoffs returns the latest eligible recording time per retention
 // class: the earlier of the requested cutoff and now minus the class's
 // retention duration.
-func retentionCutoffs(before, now time.Time, policy RetentionPolicy) *retentionClassCutoffs {
-	return &retentionClassCutoffs{
+func retentionCutoffs(before, now time.Time, policy RetentionPolicy) retentionClassCutoffs {
+	return retentionClassCutoffs{
 		standard:  earlier(before, now.Add(-policy.Standard)),
 		protected: earlier(before, now.Add(-policy.Protected)),
 	}

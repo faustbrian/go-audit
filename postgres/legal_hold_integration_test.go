@@ -93,11 +93,14 @@ func (g legalHoldTestGraph) release(ctx context.Context, binding identity.Comman
 // returns it with its stored digest.
 func (g legalHoldTestGraph) appendHoldTestRecord(t *testing.T, ctx context.Context, action string) (audit.Record, []byte) {
 	t.Helper()
-	builder, err := audit.NewBuilder(audit.BuilderConfig{})
+	// Recorded past the test policy's standard period, so it is eligible
+	// for retention unless held.
+	at := time.Now().UTC().Add(-expiredStandard).Truncate(time.Microsecond)
+	builder, err := audit.NewBuilder(audit.BuilderConfig{Clock: func() time.Time { return at }})
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := builder.Build(audit.RecordInput{Action: action, OccurredAt: time.Now().UTC(), Outcome: audit.OutcomeSucceeded, ReasonCode: "completed", Actor: audit.ActorInput{Kind: audit.ActorHuman, ID: "user-1"}, Subject: audit.SubjectInput{Type: "user", ID: "user-1"}, Context: audit.ContextInput{TenantID: "tenant-a"}, Changes: audit.ChangeSetInput{NoChange: true}})
+	record, err := builder.Build(audit.RecordInput{Action: action, OccurredAt: at, Outcome: audit.OutcomeSucceeded, ReasonCode: "completed", Actor: audit.ActorInput{Kind: audit.ActorHuman, ID: "user-1"}, Subject: audit.SubjectInput{Type: "user", ID: "user-1"}, Context: audit.ContextInput{TenantID: "tenant-a"}, Changes: audit.ChangeSetInput{NoChange: true}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +145,7 @@ func (g legalHoldTestGraph) planned(t *testing.T, ctx context.Context) map[strin
 	if err != nil {
 		t.Fatal(err)
 	}
-	request, err := audit.NewRetentionRequest(audit.RetentionRequestInput{Tenant: tenant, Before: time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond), Limit: 100})
+	request, err := audit.NewRetentionRequest(audit.RetentionRequestInput{Tenant: tenant, Before: time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond), Limit: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +183,7 @@ func TestLegalHoldNativeLifecycle(t *testing.T) {
 	}
 
 	window := LegalHoldChange{ExpectedVersion: 1, Authority: "court_order", Reason: "litigation", Scope: LegalHoldScope{
-		RecordedFrom: time.Now().UTC().Add(-time.Hour).Truncate(time.Microsecond), RecordedBefore: time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond),
+		RecordedFrom: time.Now().UTC().Add(-expiredStandard - time.Hour).Truncate(time.Microsecond), RecordedBefore: time.Now().UTC().Add(-expiredStandard + time.Hour).Truncate(time.Microsecond),
 		Actions: []string{"identity.user.create", "identity.user.update"},
 	}}
 	stale := window
@@ -314,7 +317,7 @@ func TestLegalHoldPrivilegeBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, ordinarySQL+holdSQL); err != nil {
+	if _, err := pool.Exec(ctx, ordinarySQL+holdSQL+retentionPolicyReadSQL(t, ctx, pool, roles)); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []struct {
@@ -459,7 +462,7 @@ func TestLegalHoldPruneRequiresReadCommitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	tenant, _ := audit.Tenant("tenant-a")
-	request, err := audit.NewRetentionRequest(audit.RetentionRequestInput{Tenant: tenant, Before: time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond), Limit: 10})
+	request, err := audit.NewRetentionRequest(audit.RetentionRequestInput{Tenant: tenant, Before: time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond), Limit: 10})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -486,7 +489,7 @@ func TestLegalHoldReadinessIsTyped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := pool.Exec(ctx, ordinary); err != nil {
+	if _, err := pool.Exec(ctx, ordinary+retentionPolicyReadSQL(t, ctx, pool, roles)); err != nil {
 		t.Fatal(err)
 	}
 	tenant, _ := audit.Tenant("tenant-a")
@@ -514,4 +517,26 @@ func TestLegalHoldReadinessIsTyped(t *testing.T) {
 	if errors.Is(&databaseError{operation: "x", cause: errors.New("other")}, ErrLegalHoldsUnavailable) {
 		t.Fatal("an unrelated failure was classified as missing legal holds")
 	}
+}
+
+// retentionPolicyReadSQL initializes the test policy and returns the
+// revision grants that let the Retention role read it, as planning requires.
+func retentionPolicyReadSQL(t *testing.T, ctx context.Context, pool *pgxpool.Pool, roles RoleNames) string {
+	t.Helper()
+	bootstrap := pool.Config().ConnConfig.Database + "_bootstrap"
+	if _, err := pool.Exec(ctx, "CREATE ROLE "+pgx.Identifier{bootstrap}.Sanitize()+" NOLOGIN"); err != nil {
+		t.Fatal(err)
+	}
+	store, err := NewRetentionPolicyStore(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Initialize(ctx, retentionPolicyTestDefaults()); err != nil {
+		t.Fatal(err)
+	}
+	sql, err := RetentionPolicyRevisionPrivilegeSQL(roles, bootstrap, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sql
 }

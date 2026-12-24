@@ -4,11 +4,19 @@
 
 ### Fixed
 
-- Offline retention deletion now follows the retention policy. A record is
-  a deletion candidate only if it was recorded before both the requested
-  cutoff and its class's retention boundary on database time, so standard
-  and protected records inside their retention period survive, and a
-  cutoff later than database time is refused.
+- Retention now follows the retention policy, both online
+  (`PlanRetention`, `ApplyRetention`) and offline (`PlanDeletion`,
+  `DeleteRecords`). A record is planned only if it was recorded before both
+  the requested cutoff and its class's retention boundary on database
+  time. A missing class or `standard` uses the standard duration and
+  `protected` the protected one. Any other class is never eligible. A
+  cutoff later than database time, or an uninitialized policy, is refused.
+  Application and deletion recheck every candidate against the policy, so a
+  stale or forged plan cannot remove a record still in its retention
+  period.
+- `RetentionPolicyRevisionPrivilegeSQL` now grants the Retention role reads
+  of the active policy. Re-apply it before upgrading a process that plans or
+  applies retention.
 
 ### Changed
 
