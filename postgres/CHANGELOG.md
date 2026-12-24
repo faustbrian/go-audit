@@ -10,6 +10,12 @@
 
 ### Added
 
+- Add offline retention deletion. Migration 14 adds single-use, distinct
+  principal confirmations and append-only batch receipts. `PlanDeletion`,
+  `ConfirmDeletion` and `DeleteRecords` bind each plan to the policy version
+  and legal-hold checkpoint it was planned under and refuse a batch after
+  either moves.
+
 - Add audit legal holds. Migration 13 adds immutable hold revisions scoped to
   listed records or a recording window, and retention planning and pruning
   skip records under an active, unexpired hold. `LegalHoldContributor` extends
