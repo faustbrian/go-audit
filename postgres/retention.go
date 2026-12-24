@@ -103,7 +103,7 @@ func (admin *RetentionAdmin) PlanRetention(ctx context.Context, request audit.Re
 	if err := ctx.Err(); err != nil {
 		return audit.RetentionPlan{}, err
 	}
-	return planRetention(ctx, admin.pool, admin.limits, request)
+	return planRetention(ctx, admin.pool, admin.limits, request, nil)
 }
 
 // retentionQuerier is the read surface shared by the pool and a transaction.
@@ -111,7 +111,17 @@ type retentionQuerier interface {
 	Query(context.Context, string, ...any) (pgx.Rows, error)
 }
 
-func planRetention(ctx context.Context, q retentionQuerier, limits audit.Limits, request audit.RetentionRequest) (audit.RetentionPlan, error) {
+// retentionClassCutoffs are the latest recording times still eligible for
+// deletion under the active policy: one per retention class.
+type retentionClassCutoffs struct {
+	standard, protected time.Time
+}
+
+// retentionClassSQL reads a record's retention class from its canonical
+// attributes; a record without one is standard.
+const retentionClassSQL = `(convert_from(candidate.canonical_record, 'UTF8')::jsonb #>> '{attributes,retention.class}')`
+
+func planRetention(ctx context.Context, q retentionQuerier, limits audit.Limits, request audit.RetentionRequest, classes *retentionClassCutoffs) (audit.RetentionPlan, error) {
 	statement := strings.Builder{}
 	statement.WriteString(`SELECT candidate.canonical_record, candidate.canonical_sha256
 		FROM audit.records AS candidate WHERE candidate.recorded_at < $1`)
@@ -124,6 +134,11 @@ func planRetention(ctx context.Context, q retentionQuerier, limits audit.Limits,
 	case audit.TenantScopeAbsent:
 		statement.WriteString(" AND candidate.tenant_id IS NULL")
 	case audit.TenantScopeAll:
+	}
+	if classes != nil {
+		args = append(args, classes.standard, classes.protected)
+		statement.WriteString(" AND candidate.recorded_at < CASE WHEN " + retentionClassSQL + " = 'protected' THEN $" +
+			strconv.Itoa(len(args)) + "::timestamptz ELSE $" + strconv.Itoa(len(args)-1) + "::timestamptz END")
 	}
 	statement.WriteString(` AND COALESCE((
 		SELECT event_kind FROM audit.retention_events

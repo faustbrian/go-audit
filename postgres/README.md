@@ -378,8 +378,12 @@ releasable by another session or administrator.
 ### Offline retention deletion
 
 Migration 14 adds an offline plan, confirm and delete path for retention, for
-one exact tenant at a time. `PlanDeletion` freezes a bounded request's
-candidates, the active policy version and the tenant's legal-hold checkpoint
+one exact tenant at a time. A record is a candidate only if it is unheld
+and was recorded before both the requested cutoff and its retention class's
+boundary under the active policy (database time minus the standard or
+protected duration), so a record still inside its retention period is never
+planned; a cutoff later than database time is refused. `PlanDeletion`
+freezes a bounded request's candidates, the active policy version and the tenant's legal-hold checkpoint
 under one repeatable snapshot, and stores the plan and its candidates under a
 digest. `ConfirmDeletion` records the plan's single confirmation by a
 principal other than its planner, valid for at most seven days after the

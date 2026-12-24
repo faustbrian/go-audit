@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Offline retention deletion now follows the retention policy. A record is
+  a deletion candidate only if it was recorded before both the requested
+  cutoff and its class's retention boundary on database time, so standard
+  and protected records inside their retention period survive, and a
+  cutoff later than database time is refused.
+
 ### Changed
 
 - Check identity recovery plan order against the previous plan's event index
