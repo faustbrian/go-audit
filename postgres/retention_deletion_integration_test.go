@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -19,11 +20,57 @@ import (
 
 func deletionTestRequest(t *testing.T, scope audit.TenantScope) audit.RetentionRequest {
 	t.Helper()
-	request, err := audit.NewRetentionRequest(audit.RetentionRequestInput{Tenant: scope, Before: time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond), Limit: 100})
+	request, err := audit.NewRetentionRequest(audit.RetentionRequestInput{Tenant: scope, Before: time.Now().UTC().Add(-time.Second).Truncate(time.Microsecond), Limit: 100})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return request
+}
+
+// The test policy keeps standard records 365 days and protected ones 400.
+const (
+	expiredStandard  = 370 * 24 * time.Hour
+	expiredProtected = 410 * 24 * time.Hour
+	inWindow         = 30 * 24 * time.Hour
+	protectedOnly    = 380 * 24 * time.Hour // expired if standard, kept if protected
+)
+
+// appendAgedRecord appends a tenant-a record recorded age ago with the given
+// retention.class attribute, or none when class is empty.
+func (g legalHoldTestGraph) appendAgedRecord(t *testing.T, ctx context.Context, age time.Duration, class string) (audit.Record, []byte) {
+	t.Helper()
+	at := time.Now().UTC().Add(-age).Truncate(time.Microsecond)
+	builder, err := audit.NewBuilder(audit.BuilderConfig{Clock: func() time.Time { return at }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := audit.RecordInput{Action: "identity.user.update", OccurredAt: at, Outcome: audit.OutcomeSucceeded, ReasonCode: "completed",
+		Actor: audit.ActorInput{Kind: audit.ActorHuman, ID: "user-1"}, Subject: audit.SubjectInput{Type: "user", ID: "user-1"},
+		Context: audit.ContextInput{TenantID: "tenant-a"}, Changes: audit.ChangeSetInput{NoChange: true}}
+	rules := audit.RedactionRules{}
+	if class != "" {
+		input.Attributes = map[string]string{"retention.class": class}
+		rules.AllowedAttributes = []string{"retention.class"}
+	}
+	record, err := builder.Build(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	redactor, err := audit.NewRedactor(rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if record, err = redactor.Redact(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.store.Append(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	var digest []byte
+	if err := g.pool.QueryRow(ctx, `SELECT canonical_sha256 FROM audit.records WHERE record_id=$1`, record.ID()).Scan(&digest); err != nil {
+		t.Fatal(err)
+	}
+	return record, digest
 }
 
 func tenantA(t *testing.T) audit.TenantScope {
@@ -62,7 +109,7 @@ func TestRetentionDeletionPlanConfirmAndDelete(t *testing.T) {
 	ctx, pool := retentionPolicyTestDatabase(t)
 	g := newLegalHoldTestGraph(t, ctx, pool)
 	for range 3 {
-		g.appendHoldTestRecord(t, ctx, "identity.user.update")
+		g.appendAgedRecord(t, ctx, expiredStandard, "")
 	}
 	if _, err := g.admin.PlanDeletion(ctx, "operator-a", deletionTestRequest(t, audit.AllTenants())); !errors.Is(err, audit.ErrInvalidArgument) {
 		t.Fatalf("plan across tenants = %v", err)
@@ -128,8 +175,8 @@ func TestRetentionDeletionRefusesStaleOrUnsafeBatches(t *testing.T) {
 	t.Run("hold in the plan's tenant", func(t *testing.T) {
 		ctx, pool := retentionPolicyTestDatabase(t)
 		g := newLegalHoldTestGraph(t, ctx, pool)
-		record, _ := g.appendHoldTestRecord(t, ctx, "identity.user.update")
-		g.appendHoldTestRecord(t, ctx, "identity.user.update")
+		record, _ := g.appendAgedRecord(t, ctx, expiredStandard, "")
+		g.appendAgedRecord(t, ctx, expiredStandard, "")
 		plan := g.confirmedDeletionPlan(t, ctx)
 		if _, err := g.create(ctx, legalHoldBinding(t, kernel.AuditRetentionLegalHoldCreateRegistration(), "hold-late"), LegalHoldChange{Scope: LegalHoldScope{RecordIDs: []string{record.ID()}}, Authority: "court_order", Reason: "litigation"}); err != nil {
 			t.Fatal(err)
@@ -144,7 +191,7 @@ func TestRetentionDeletionRefusesStaleOrUnsafeBatches(t *testing.T) {
 	t.Run("hold in another tenant", func(t *testing.T) {
 		ctx, pool := retentionPolicyTestDatabase(t)
 		g := newLegalHoldTestGraph(t, ctx, pool)
-		g.appendHoldTestRecord(t, ctx, "identity.user.update")
+		g.appendAgedRecord(t, ctx, expiredStandard, "")
 		plan := g.confirmedDeletionPlan(t, ctx)
 		binding := legalHoldBinding(t, kernel.AuditRetentionLegalHoldCreateRegistration(), "hold-elsewhere")
 		binding.TenantID = "tenant-b"
@@ -158,7 +205,7 @@ func TestRetentionDeletionRefusesStaleOrUnsafeBatches(t *testing.T) {
 	t.Run("policy revision", func(t *testing.T) {
 		ctx, pool := retentionPolicyTestDatabase(t)
 		g := newLegalHoldTestGraph(t, ctx, pool)
-		g.appendHoldTestRecord(t, ctx, "identity.user.update")
+		g.appendAgedRecord(t, ctx, expiredStandard, "")
 		plan := g.confirmedDeletionPlan(t, ctx)
 		if result, err := g.execute(ctx, policyUpdateBinding(t), policyUpdateInput(), false); err != nil || result.Outcome != identity.CommitOutcomeCommitted {
 			t.Fatalf("policy update = %#v, %v", result, err)
@@ -170,8 +217,8 @@ func TestRetentionDeletionRefusesStaleOrUnsafeBatches(t *testing.T) {
 	t.Run("record hold event in the batch", func(t *testing.T) {
 		ctx, pool := retentionPolicyTestDatabase(t)
 		g := newLegalHoldTestGraph(t, ctx, pool)
-		record, _ := g.appendHoldTestRecord(t, ctx, "identity.user.update")
-		g.appendHoldTestRecord(t, ctx, "identity.user.update")
+		record, _ := g.appendAgedRecord(t, ctx, expiredStandard, "")
+		g.appendAgedRecord(t, ctx, expiredStandard, "")
 		plan := g.confirmedDeletionPlan(t, ctx)
 		event, err := audit.NewRetentionEvent(audit.RetentionEventInput{ID: "hold-event-1", RecordID: record.ID(), Kind: audit.RetentionHold, ReasonCode: "litigation", OccurredAt: time.Now().UTC().Truncate(time.Microsecond)})
 		if err != nil {
@@ -188,7 +235,7 @@ func TestRetentionDeletionRefusesStaleOrUnsafeBatches(t *testing.T) {
 	t.Run("expired confirmation", func(t *testing.T) {
 		ctx, pool := retentionPolicyTestDatabase(t)
 		g := newLegalHoldTestGraph(t, ctx, pool)
-		g.appendHoldTestRecord(t, ctx, "identity.user.update")
+		g.appendAgedRecord(t, ctx, expiredStandard, "")
 		plan, err := g.admin.PlanDeletion(ctx, "operator-a", deletionTestRequest(t, tenantA(t)))
 		if err != nil {
 			t.Fatal(err)
@@ -204,9 +251,9 @@ func TestRetentionDeletionRefusesStaleOrUnsafeBatches(t *testing.T) {
 	t.Run("tampered out-of-scope candidate", func(t *testing.T) {
 		ctx, pool := retentionPolicyTestDatabase(t)
 		g := newLegalHoldTestGraph(t, ctx, pool)
-		g.appendHoldTestRecord(t, ctx, "identity.user.update")
+		g.appendAgedRecord(t, ctx, expiredStandard, "")
 		plan := g.confirmedDeletionPlan(t, ctx)
-		other, otherDigest := g.appendHoldTestRecord(t, ctx, "identity.user.update")
+		other, otherDigest := g.appendAgedRecord(t, ctx, expiredStandard, "")
 		// Plant a forged plan for tenant-b whose stored candidate is a
 		// tenant-a record.
 		forged := [32]byte{9}
@@ -240,7 +287,7 @@ func TestRetentionDeletionSerializesConcurrentBatches(t *testing.T) {
 	ctx, pool := retentionPolicyTestDatabase(t)
 	g := newLegalHoldTestGraph(t, ctx, pool)
 	for range 6 {
-		g.appendHoldTestRecord(t, ctx, "identity.user.update")
+		g.appendAgedRecord(t, ctx, expiredStandard, "")
 	}
 	plan := g.confirmedDeletionPlan(t, ctx)
 	var wg sync.WaitGroup
@@ -276,7 +323,7 @@ func TestRetentionDeletionSerializesConcurrentBatches(t *testing.T) {
 func TestRetentionDeletionRunsAsTheRetentionRole(t *testing.T) {
 	ctx, pool := retentionPolicyTestDatabase(t)
 	g := newLegalHoldTestGraph(t, ctx, pool)
-	g.appendHoldTestRecord(t, ctx, "identity.user.update")
+	g.appendAgedRecord(t, ctx, expiredStandard, "")
 	prefix := pool.Config().ConnConfig.Database
 	roles := RoleNames{Writer: prefix + "_writer", Reader: prefix + "_reader", Retention: prefix + "_retention"}
 	for _, name := range []string{roles.Writer, roles.Reader, roles.Retention, prefix + "_updater"} {
@@ -328,7 +375,7 @@ func TestRetentionDeletionRunsAsTheRetentionRole(t *testing.T) {
 func TestRetentionDeletionEvidenceIsServerBound(t *testing.T) {
 	ctx, pool := retentionPolicyTestDatabase(t)
 	g := newLegalHoldTestGraph(t, ctx, pool)
-	record, digest := g.appendHoldTestRecord(t, ctx, "identity.user.update")
+	record, digest := g.appendAgedRecord(t, ctx, expiredStandard, "")
 	plan, err := g.admin.PlanDeletion(ctx, "operator-a", deletionTestRequest(t, tenantA(t)))
 	if err != nil {
 		t.Fatal(err)
@@ -399,5 +446,146 @@ func TestRetentionDeletionEvidenceIsServerBound(t *testing.T) {
 	}
 	if n := g.recordCount(t, ctx); n != 1 {
 		t.Fatalf("the candidate past the cutoff was deleted: %d remain", n)
+	}
+}
+
+func TestRetentionDeletionFollowsTheRetentionPolicy(t *testing.T) {
+	ctx, pool := retentionPolicyTestDatabase(t)
+	g := newLegalHoldTestGraph(t, ctx, pool)
+	standardKept, _ := g.appendAgedRecord(t, ctx, inWindow, "")
+	protectedKept, _ := g.appendAgedRecord(t, ctx, protectedOnly, "protected")
+	standardGone, _ := g.appendAgedRecord(t, ctx, expiredStandard, "")
+	protectedGone, _ := g.appendAgedRecord(t, ctx, expiredProtected, "protected")
+	heldKept, _ := g.appendAgedRecord(t, ctx, expiredStandard, "")
+	// An unknown class never falls back to the shorter standard period.
+	legalKept, _ := g.appendAgedRecord(t, ctx, expiredProtected, "legal")
+	upperKept, _ := g.appendAgedRecord(t, ctx, expiredProtected, "PROTECTED")
+	explicitGone, _ := g.appendAgedRecord(t, ctx, expiredStandard, "standard")
+	if _, err := g.create(ctx, legalHoldBinding(t, kernel.AuditRetentionLegalHoldCreateRegistration(), "hold-policy"), LegalHoldChange{Scope: LegalHoldScope{RecordIDs: []string{heldKept.ID()}}, Authority: "court_order", Reason: "litigation"}); err != nil {
+		t.Fatal(err)
+	}
+	future, err := audit.NewRetentionRequest(audit.RetentionRequestInput{Tenant: tenantA(t), Before: time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond), Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.admin.PlanDeletion(ctx, "operator-a", future); !errors.Is(err, audit.ErrInvalidArgument) {
+		t.Fatalf("plan with a future cutoff = %v", err)
+	}
+	plan := g.confirmedDeletionPlan(t, ctx)
+	planned := map[string]bool{}
+	for _, c := range plan.Candidates.Candidates() {
+		planned[c.Record().ID()] = true
+	}
+	if !planned[standardGone.ID()] || !planned[protectedGone.ID()] || !planned[explicitGone.ID()] || planned[standardKept.ID()] || planned[protectedKept.ID()] || planned[heldKept.ID()] || planned[legalKept.ID()] || planned[upperKept.ID()] {
+		t.Fatalf("planned %v", planned)
+	}
+	batch, err := g.admin.DeleteRecords(ctx, plan.Digest, "operator-a", 100)
+	if err != nil || batch.Deleted != 3 || !batch.Complete {
+		t.Fatalf("batch = %#v, %v", batch, err)
+	}
+	for id, want := range map[string]bool{standardKept.ID(): true, protectedKept.ID(): true, heldKept.ID(): true, legalKept.ID(): true, upperKept.ID(): true, standardGone.ID(): false, protectedGone.ID(): false, explicitGone.ID(): false} {
+		var exists bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM audit.records WHERE record_id = $1)`, id).Scan(&exists); err != nil || exists != want {
+			t.Fatalf("record %s exists = %v, want %v (%v)", id, exists, want, err)
+		}
+	}
+}
+
+func TestRetentionDeletionRefusesAForgedInWindowCandidate(t *testing.T) {
+	for name, aged := range map[string]struct {
+		age   time.Duration
+		class string
+	}{"protected at 380 days": {protectedOnly, "protected"}, "standard at 30 days": {inWindow, ""}, "unknown class at 410 days": {expiredProtected, "legal"}} {
+		t.Run(name, func(t *testing.T) {
+			ctx, pool := retentionPolicyTestDatabase(t)
+			g := newLegalHoldTestGraph(t, ctx, pool)
+			record, digest := g.appendAgedRecord(t, ctx, aged.age, aged.class)
+			policy, err := readRetentionPolicy(ctx, pool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, err := pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkpoint, err := retentionHoldCheckpoint(ctx, tx, "tenant-a")
+			_ = tx.Rollback(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The plan row is current, so only the candidate's policy
+			// eligibility can refuse it.
+			forged := [32]byte{5}
+			if _, err := pool.Exec(ctx, `INSERT INTO audit.retention_deletion_plans (plan_digest, planner, tenant_id, recorded_before, candidate_limit, candidate_count, policy_version, hold_checkpoint)
+ VALUES ($1, 'operator-a', 'tenant-a', now(), 10, 1, $2::numeric, $3)`, forged[:], strconv.FormatUint(policy.Version, 10), checkpoint); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := pool.Exec(ctx, `INSERT INTO audit.retention_deletion_candidates VALUES ($1, 0, $2, $3)`, forged[:], record.ID(), digest); err != nil {
+				t.Fatal(err)
+			}
+			if err := g.admin.ConfirmDeletion(ctx, forged, "operator-b", "retention_alignment", hour()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := g.admin.DeleteRecords(ctx, forged, "operator-a", 10); !errors.Is(err, audit.ErrIntegrityInvalid) {
+				t.Fatalf("delete of a forged in-window candidate = %v", err)
+			}
+			var exists bool
+			if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM audit.records WHERE record_id = $1)`, record.ID()).Scan(&exists); err != nil || !exists {
+				t.Fatal("the in-window record was deleted", err)
+			}
+		})
+	}
+}
+
+func TestOnlineRetentionFollowsTheRetentionPolicy(t *testing.T) {
+	ctx, pool := retentionPolicyTestDatabase(t)
+	g := newLegalHoldTestGraph(t, ctx, pool)
+	standardKept, standardKeptDigest := g.appendAgedRecord(t, ctx, inWindow, "")
+	protectedKept, protectedKeptDigest := g.appendAgedRecord(t, ctx, protectedOnly, "protected")
+	legalKept, legalKeptDigest := g.appendAgedRecord(t, ctx, expiredProtected, "legal")
+	standardGone, _ := g.appendAgedRecord(t, ctx, expiredStandard, "")
+	protectedGone, _ := g.appendAgedRecord(t, ctx, expiredProtected, "protected")
+	future, err := audit.NewRetentionRequest(audit.RetentionRequestInput{Tenant: tenantA(t), Before: time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond), Limit: 100})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.admin.PlanRetention(ctx, future); !errors.Is(err, audit.ErrInvalidArgument) {
+		t.Fatalf("online plan with a future cutoff = %v", err)
+	}
+	planned := g.planned(t, ctx)
+	if len(planned) != 2 || !planned[standardGone.ID()] || !planned[protectedGone.ID()] {
+		t.Fatalf("online plan = %v", planned)
+	}
+	// A caller-held plan naming records still inside their retention period,
+	// or of an unknown class, prunes none of them.
+	var forged []audit.RetentionCandidate
+	for _, kept := range []struct {
+		record audit.Record
+		digest []byte
+	}{{standardKept, standardKeptDigest}, {protectedKept, protectedKeptDigest}, {legalKept, legalKeptDigest}} {
+		candidate, err := audit.NewRetentionCandidate(kept.record, kept.digest)
+		if err != nil {
+			t.Fatal(err)
+		}
+		forged = append(forged, candidate)
+	}
+	plan, err := audit.NewRetentionPlan(forged)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, err := g.admin.ApplyRetentionReport(ctx, plan)
+	if err != nil || report != (RetentionApplyReport{NotEligible: 3}) {
+		t.Fatalf("apply report of in-window candidates = %#v, %v", report, err)
+	}
+	// The RetentionStore form folds them into Changed.
+	result, err := g.admin.ApplyRetention(ctx, plan)
+	if err != nil || result != (audit.RetentionApplyResult{Changed: 3}) {
+		t.Fatalf("apply of in-window candidates = %#v, %v", result, err)
+	}
+	for _, id := range []string{standardKept.ID(), protectedKept.ID(), legalKept.ID()} {
+		var content bool
+		if err := pool.QueryRow(ctx, `SELECT canonical_record IS NOT NULL FROM audit.records WHERE record_id = $1`, id).Scan(&content); err != nil || !content {
+			t.Fatalf("in-window record %s was pruned (%v)", id, err)
+		}
 	}
 }

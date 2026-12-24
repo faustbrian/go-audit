@@ -2,14 +2,35 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Retention now follows the retention policy, both online
+  (`PlanRetention`, `ApplyRetention`) and offline (`PlanDeletion`,
+  `DeleteRecords`). A record is planned only if it was recorded before both
+  the requested cutoff and its class's retention boundary on database
+  time. A missing class or `standard` uses the standard duration and
+  `protected` the protected one. Any other class is never eligible. A
+  cutoff later than database time, or an uninitialized policy, is refused.
+  Application and deletion recheck every candidate against the policy, so a
+  stale or forged plan cannot remove a record still in its retention
+  period.
+
 ### Changed
 
+- Retention planning and application now require an initialized retention
+  policy and refuse with `ErrRetentionPolicyNotInitialized` without one.
+- `RetentionPolicyRevisionPrivilegeSQL` now grants the Retention role reads
+  of the active policy. Re-apply it before upgrading a process that plans or
+  applies retention; without it planning fails on the policy read.
 - Check identity recovery plan order against the previous plan's event index
   instead of indexing back into the slice, for the Golib lint floor. Plan
   validation is unchanged.
 
 ### Added
 
+- `RetentionAdmin.ApplyRetentionReport` applies a retention plan like
+  `ApplyRetention` and reports candidates skipped by the retention policy
+  separately as `NotEligible`.
 - Add offline retention deletion for one exact tenant. Migration 14 stores
   plans and their candidates, single-use distinct-principal confirmations and
   append-only batch receipts. `DeleteRecords` reads candidates only from

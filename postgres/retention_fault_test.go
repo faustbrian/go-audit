@@ -111,7 +111,7 @@ func TestRetentionPlanningFaultsAndTenantScopes(t *testing.T) {
 		t.Fatalf("canceled PlanRetention() error = %v", err)
 	}
 	queryFailure := errors.New("query failed")
-	admin.pool = &fakeDatabase{queryErr: queryFailure}
+	admin.pool = planDatabase(nil, queryFailure)
 	if _, err := admin.PlanRetention(context.Background(), request); !errors.Is(err, queryFailure) {
 		t.Fatalf("query-failed PlanRetention() error = %v", err)
 	}
@@ -130,7 +130,7 @@ func TestRetentionPlanningFaultsAndTenantScopes(t *testing.T) {
 		{"iterate", &fakeRows{err: errors.New("iterate failed")}, errors.New("iterate failed")},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			admin.pool = &fakeDatabase{rows: test.rows}
+			admin.pool = planDatabase(test.rows, nil)
 			_, err := admin.PlanRetention(context.Background(), request)
 			if err == nil || (errors.Is(test.want, audit.ErrInvalidArgument) && !errors.Is(err, audit.ErrInvalidArgument)) {
 				t.Fatalf("PlanRetention() error = %v", err)
@@ -139,18 +139,25 @@ func TestRetentionPlanningFaultsAndTenantScopes(t *testing.T) {
 	}
 
 	for _, scope := range []audit.TenantScope{audit.NoTenant(), audit.AllTenants()} {
-		database := &fakeDatabase{rows: &fakeRows{}}
-		admin.pool = database
+		admin.pool = planDatabase(&fakeRows{}, nil)
 		if _, err := admin.PlanRetention(context.Background(), faultRetentionRequest(t, scope)); err != nil {
 			t.Fatal(err)
 		}
 	}
 	tenant, _ := audit.Tenant("tenant-1")
-	database := &fakeDatabase{rows: planRows(canonical, digest[:])}
-	admin.pool = database
+	admin.pool = planDatabase(planRows(canonical, digest[:]), nil)
 	plan, err := admin.PlanRetention(context.Background(), faultRetentionRequest(t, tenant))
 	if err != nil || len(plan.Candidates()) != 1 {
 		t.Fatalf("exact-tenant plan = %#v, %v", plan, err)
+	}
+	// The policy must be initialized, and a cutoff after database time is refused.
+	admin.pool = &fakeDatabase{tx: &fakeTx{rows: []pgx.Row{fakeRow{scan: func(...any) error { return pgx.ErrNoRows }}}}}
+	if _, err := admin.PlanRetention(context.Background(), request); !errors.Is(err, ErrRetentionPolicyNotInitialized) {
+		t.Fatalf("uninitialized-policy PlanRetention() error = %v", err)
+	}
+	admin.pool = &fakeDatabase{tx: &fakeTx{rows: []pgx.Row{retentionPolicyRow(), timeRow(time.Now().Add(-time.Hour))}}}
+	if _, err := admin.PlanRetention(context.Background(), request); !errors.Is(err, audit.ErrInvalidArgument) {
+		t.Fatalf("future-cutoff PlanRetention() error = %v", err)
 	}
 }
 
@@ -181,7 +188,7 @@ func TestRetentionApplyReconcilesEveryBoundary(t *testing.T) {
 		t.Fatalf("begin-failed ApplyRetention() error = %v", err)
 	}
 	pruneFailure := errors.New("prune failed")
-	tx := &fakeTx{rows: []pgx.Row{fakeRow{scan: func(...any) error { return pruneFailure }}}}
+	tx := &fakeTx{rows: append(applyPolicyRows(), boolRow(true), fakeRow{scan: func(...any) error { return pruneFailure }})}
 	admin.pool = &fakeDatabase{tx: tx}
 	if _, err := admin.ApplyRetention(context.Background(), plan); !errors.Is(err, pruneFailure) {
 		t.Fatalf("prune-failed ApplyRetention() error = %v", err)
@@ -189,26 +196,26 @@ func TestRetentionApplyReconcilesEveryBoundary(t *testing.T) {
 
 	plan, digest := faultRetentionPlan(t, 5)
 	reconcileFailure := errors.New("reconcile failed")
-	tx = &fakeTx{rows: []pgx.Row{
-		boolRow(true),
-		boolRow(false), fakeRow{scan: func(...any) error { return pgx.ErrNoRows }},
-		boolRow(false), digestStateRow(digest, "hold"),
-		boolRow(false), digestStateRow([]byte("different"), "release"),
-		boolRow(false), fakeRow{scan: func(...any) error { return reconcileFailure }},
-	}}
+	tx = &fakeTx{rows: append(applyPolicyRows(),
+		boolRow(true), boolRow(true),
+		boolRow(true), boolRow(false), fakeRow{scan: func(...any) error { return pgx.ErrNoRows }},
+		boolRow(true), boolRow(false), digestStateRow(digest, "hold"),
+		boolRow(true), boolRow(false), digestStateRow([]byte("different"), "release"),
+		boolRow(true), boolRow(false), fakeRow{scan: func(...any) error { return reconcileFailure }},
+	)}
 	admin.pool = &fakeDatabase{tx: tx}
 	if _, err := admin.ApplyRetention(context.Background(), plan); !errors.Is(err, reconcileFailure) {
 		t.Fatalf("reconcile-failed ApplyRetention() error = %v", err)
 	}
 
 	plan, digest = faultRetentionPlan(t, 5)
-	tx = &fakeTx{rows: []pgx.Row{
-		boolRow(true),
-		boolRow(false), fakeRow{scan: func(...any) error { return pgx.ErrNoRows }},
-		boolRow(false), digestStateRow(digest, "hold"),
-		boolRow(false), digestStateRow([]byte("different"), "release"),
-		boolRow(false), digestStateRow(digest, "release"),
-	}}
+	tx = &fakeTx{rows: append(applyPolicyRows(),
+		boolRow(true), boolRow(true),
+		boolRow(true), boolRow(false), fakeRow{scan: func(...any) error { return pgx.ErrNoRows }},
+		boolRow(true), boolRow(false), digestStateRow(digest, "hold"),
+		boolRow(true), boolRow(false), digestStateRow([]byte("different"), "release"),
+		boolRow(true), boolRow(false), digestStateRow(digest, "release"),
+	)}
 	admin.pool = &fakeDatabase{tx: tx}
 	result, err := admin.ApplyRetention(context.Background(), plan)
 	if err != nil || result.Deleted != 1 || result.Changed != 3 || result.Held != 1 {
@@ -216,11 +223,52 @@ func TestRetentionApplyReconcilesEveryBoundary(t *testing.T) {
 	}
 	commitFailure := errors.New("commit failed")
 	plan, _ = faultRetentionPlan(t, 1)
-	tx = &fakeTx{rows: []pgx.Row{boolRow(true)}, commitErr: commitFailure}
+	tx = &fakeTx{rows: append(applyPolicyRows(), boolRow(true), boolRow(true)), commitErr: commitFailure}
 	admin.pool = &fakeDatabase{tx: tx}
 	if _, err := admin.ApplyRetention(context.Background(), plan); !errors.Is(err, commitFailure) || audit.AppendOutcomeOf(err) != audit.AppendUnknown {
 		t.Fatalf("commit-failed ApplyRetention() error = %v", err)
 	}
+	// A candidate still inside its retention period is never pruned.
+	plan, _ = faultRetentionPlan(t, 1)
+	admin.pool = &fakeDatabase{tx: &fakeTx{rows: append(applyPolicyRows(), boolRow(false))}}
+	if result, err := admin.ApplyRetention(context.Background(), plan); err != nil || result != (audit.RetentionApplyResult{Changed: 1}) {
+		t.Fatalf("ineligible ApplyRetention() = %#v, %v", result, err)
+	}
+	admin.pool = &fakeDatabase{tx: &fakeTx{rows: append(applyPolicyRows(), boolRow(false))}}
+	if report, err := admin.ApplyRetentionReport(context.Background(), plan); err != nil || report != (RetentionApplyReport{NotEligible: 1}) {
+		t.Fatalf("ineligible ApplyRetentionReport() = %#v, %v", report, err)
+	}
+	admin.pool = &fakeDatabase{tx: &fakeTx{rows: []pgx.Row{timeRow(time.Now()), fakeRow{scan: func(...any) error { return pgx.ErrNoRows }}}}}
+	if _, err := admin.ApplyRetention(context.Background(), plan); !errors.Is(err, ErrRetentionPolicyNotInitialized) {
+		t.Fatalf("uninitialized-policy ApplyRetention() error = %v", err)
+	}
+}
+
+// planDatabase serves an initialized policy, a database time after the fault
+// request's cutoff, and the given plan rows.
+func planDatabase(rows pgx.Rows, err error) *fakeDatabase {
+	return &fakeDatabase{tx: &fakeTx{rows: []pgx.Row{retentionPolicyRow(), timeRow(time.Now().Add(time.Hour))}, queryRows: rows, queryErr: err}}
+}
+
+// applyPolicyRows serves application's database time, policy and policy time.
+func applyPolicyRows() []pgx.Row {
+	now := time.Now()
+	return []pgx.Row{timeRow(now), retentionPolicyRow(), timeRow(now)}
+}
+
+func retentionPolicyRow() pgx.Row {
+	return fakeRow{scan: func(destinations ...any) error {
+		*(destinations[0].(*string)) = "1"
+		*(destinations[1].(*int64)) = int64(365 * 24 * time.Hour)
+		*(destinations[2].(*int64)) = int64(400 * 24 * time.Hour)
+		*(destinations[3].(*time.Time)) = time.Now()
+		*(destinations[4].(*string)) = "policy-audit"
+		return nil
+	}}
+}
+
+func timeRow(at time.Time) pgx.Row {
+	return fakeRow{scan: func(destinations ...any) error { *(destinations[0].(*time.Time)) = at; return nil }}
 }
 
 func faultRetentionEvent(t *testing.T) audit.RetentionEvent {

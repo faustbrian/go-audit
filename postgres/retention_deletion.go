@@ -117,10 +117,13 @@ func retentionHoldCheckpoint(ctx context.Context, tx pgx.Tx, tenant string) (int
 }
 
 // PlanDeletion plans one bounded offline deletion for an exact tenant under a
-// single repeatable snapshot (the candidates PlanRetention would return, the
-// active policy version and the tenant's legal-hold checkpoint) and stores
-// the plan and its candidates. It deletes nothing. A scope other than one
-// exact tenant is refused. planner must identify the authenticated caller;
+// single repeatable snapshot and stores the plan and its candidates. A
+// record is a candidate only if it is unheld and was recorded before the
+// earlier of the request's cutoff and the active policy's retention boundary
+// for its class (now minus the standard or protected duration, on database
+// time), so records still inside their retention period are never planned.
+// It deletes nothing. A cutoff later than database time, or a scope other
+// than one exact tenant, is refused. planner must identify the authenticated caller;
 // this package does not authenticate it.
 func (admin *RetentionAdmin) PlanDeletion(ctx context.Context, planner string, request audit.RetentionRequest) (RetentionDeletionPlan, error) {
 	tenant, exact := request.Tenant().TenantID()
@@ -144,10 +147,14 @@ func (admin *RetentionAdmin) PlanDeletion(ctx context.Context, planner string, r
 	if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
 		return RetentionDeletionPlan{}, &databaseError{operation: "read planning time", cause: err}
 	}
-	candidates, err := planRetention(ctx, tx, admin.limits, request)
+	if request.Before().After(now) {
+		return RetentionDeletionPlan{}, audit.ErrInvalidArgument
+	}
+	candidates, err := planRetention(ctx, tx, admin.limits, request, retentionCutoffs(request.Before(), now, policy))
 	if err != nil {
 		return RetentionDeletionPlan{}, err
 	}
+
 	list := candidates.Candidates()
 	if len(list) == 0 {
 		return RetentionDeletionPlan{}, audit.ErrInvalidArgument
@@ -177,7 +184,7 @@ func (admin *RetentionAdmin) PlanDeletion(ctx context.Context, planner string, r
 // storedRetentionPlan is the stored header of a plan.
 type storedRetentionPlan struct {
 	planner, tenant string
-	before          time.Time
+	before, planned time.Time
 	count           int
 	policyVersion   uint64
 	holdCheckpoint  int64
@@ -186,8 +193,8 @@ type storedRetentionPlan struct {
 func readStoredRetentionPlan(ctx context.Context, tx pgx.Tx, digest [32]byte) (storedRetentionPlan, error) {
 	var p storedRetentionPlan
 	var version string
-	err := tx.QueryRow(ctx, `SELECT planner, tenant_id, recorded_before, candidate_count, policy_version::text, hold_checkpoint
- FROM audit.retention_deletion_plans WHERE plan_digest = $1`, digest[:]).Scan(&p.planner, &p.tenant, &p.before, &p.count, &version, &p.holdCheckpoint)
+	err := tx.QueryRow(ctx, `SELECT planner, tenant_id, recorded_before, planned_at, candidate_count, policy_version::text, hold_checkpoint
+ FROM audit.retention_deletion_plans WHERE plan_digest = $1`, digest[:]).Scan(&p.planner, &p.tenant, &p.before, &p.planned, &p.count, &version, &p.holdCheckpoint)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return p, audit.ErrInvalidArgument
 	}
@@ -312,7 +319,8 @@ func (admin *RetentionAdmin) DeleteRecords(ctx context.Context, digest [32]byte,
 	}
 	to := min(from+limit, plan.count)
 	batch := RetentionDeletionBatch{From: from, To: to, Complete: to == plan.count}
-	if err := admin.pruneStoredCandidates(ctx, tx, digest, plan, &batch); err != nil {
+	// The unchanged policy version means the plan's class cutoffs still hold.
+	if err := admin.pruneStoredCandidates(ctx, tx, digest, plan, retentionCutoffs(plan.before, plan.planned, policy), &batch); err != nil {
 		return zero, err
 	}
 	// The receipt goes first: the restricted append only accepts a
@@ -337,9 +345,10 @@ func (admin *RetentionAdmin) DeleteRecords(ctx context.Context, digest [32]byte,
 }
 
 // pruneStoredCandidates prunes the stored candidates in [batch.From,
-// batch.To). A candidate whose record lies outside the plan's tenant or
-// cutoff aborts the batch as an integrity failure.
-func (admin *RetentionAdmin) pruneStoredCandidates(ctx context.Context, tx pgx.Tx, digest [32]byte, plan storedRetentionPlan, batch *RetentionDeletionBatch) error {
+// batch.To). A candidate whose record lies outside the plan's tenant, was
+// recorded at or after its retention class's cutoff, or has an unknown class
+// aborts the batch as an integrity failure.
+func (admin *RetentionAdmin) pruneStoredCandidates(ctx context.Context, tx pgx.Tx, digest [32]byte, plan storedRetentionPlan, cutoffs retentionClassCutoffs, batch *RetentionDeletionBatch) error {
 	rows, err := tx.Query(ctx, `SELECT record_id, record_digest FROM audit.retention_deletion_candidates
  WHERE plan_digest = $1 AND candidate_index >= $2 AND candidate_index < $3 ORDER BY candidate_index`, digest[:], batch.From, batch.To)
 	if err != nil {
@@ -367,10 +376,10 @@ func (admin *RetentionAdmin) pruneStoredCandidates(ctx context.Context, tx pgx.T
 	}
 	for _, c := range list {
 		var inScope, held bool
-		err := tx.QueryRow(ctx, `SELECT tenant_id = $2 AND recorded_at < $3,
+		err := tx.QueryRow(ctx, `SELECT tenant_id = $2 AND `+retentionEligibleSQL(3, 4)+`,
  audit.record_legally_held(tenant_id, record_id, recorded_at, action, now()) OR COALESCE((
  SELECT event_kind FROM audit.retention_events WHERE record_id = candidate.record_id ORDER BY accepted_order DESC LIMIT 1), 'release') = 'hold'
- FROM audit.records AS candidate WHERE candidate.record_id = $1`, c.id, plan.tenant, plan.before).Scan(&inScope, &held)
+ FROM audit.records AS candidate WHERE candidate.record_id = $1`, c.id, plan.tenant, cutoffs.standard, cutoffs.protected).Scan(&inScope, &held)
 		if errors.Is(err, pgx.ErrNoRows) {
 			batch.Changed++
 			continue
@@ -450,4 +459,21 @@ func appendDeletionAudit(ctx context.Context, tx pgx.Tx, p preparedRecord) error
 		return &databaseError{operation: "append retention deletion audit status", cause: audit.ErrInvalidArgument}
 	}
 	return nil
+}
+
+// retentionCutoffs returns the latest eligible recording time per retention
+// class: the earlier of the requested cutoff and now minus the class's
+// retention duration.
+func retentionCutoffs(before, now time.Time, policy RetentionPolicy) retentionClassCutoffs {
+	return retentionClassCutoffs{
+		standard:  earlier(before, now.Add(-policy.Standard)),
+		protected: earlier(before, now.Add(-policy.Protected)),
+	}
+}
+
+func earlier(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
 }

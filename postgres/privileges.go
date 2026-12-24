@@ -27,6 +27,9 @@ type RoleNames struct {
 // Names must be distinct valid UTF-8 without NUL, at most 63 bytes, and not the
 // reserved fixed names. Identifiers are quoted, but SQL is only returned, never
 // executed; existing grants, ownership and role memberships are not audited or revoked.
+// It does not let the Retention role read the retention policy, which online
+// planning and application need: apply RetentionPolicyRevisionPrivilegeSQL,
+// which grants that SELECT, after the revision migration.
 func PrivilegeSQL(roles RoleNames) (string, error) {
 	if err := validateDeploymentRoles(roles.Writer, roles.Reader, roles.Retention); err != nil {
 		return "", err
@@ -82,7 +85,8 @@ GRANT INSERT (singleton, version, standard_nanoseconds, protected_nanoseconds, i
 // RetentionPolicyRevisionPrivilegeSQL extends the startup credential's read
 // access after the revision migration. An empty updater selects read-only
 // adoption. Otherwise, a separate online updater receives only the policy
-// reads and append columns it needs.
+// reads and append columns it needs. Either way the Retention role gets the
+// policy reads that retention planning and application need.
 // Apply after PrivilegeSQL and RetentionPolicyBootstrapPrivilegeSQL. This
 // does not grant role membership, replace authorization, or grant policy
 // changes to ordinary audit credentials. Provision Writer membership for
@@ -92,7 +96,8 @@ func RetentionPolicyRevisionPrivilegeSQL(roles RoleNames, bootstrap, updater str
 		if err := validateDeploymentRoles(roles.Writer, roles.Reader, roles.Retention, bootstrap); err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("GRANT SELECT ON audit.retention_policy_revisions TO %s;\n", pgx.Identifier{bootstrap}.Sanitize()), nil
+		return fmt.Sprintf("GRANT SELECT ON audit.retention_policy_revisions TO %s;\nGRANT SELECT ON audit.retention_policy, audit.retention_policy_revisions TO %s;\n",
+			pgx.Identifier{bootstrap}.Sanitize(), pgx.Identifier{roles.Retention}.Sanitize()), nil
 	}
 	if err := validateDeploymentRoles(roles.Writer, roles.Reader, roles.Retention, bootstrap, updater); err != nil {
 		return "", err
@@ -103,7 +108,8 @@ func RetentionPolicyRevisionPrivilegeSQL(roles RoleNames, bootstrap, updater str
 GRANT USAGE ON SCHEMA audit TO %s;
 GRANT SELECT ON audit.retention_policy, audit.retention_policy_revisions TO %s;
 GRANT INSERT (version, standard_nanoseconds, protected_nanoseconds, effective_at, accepted_at, tenant_id, command_id, audit_event_index, reason) ON audit.retention_policy_revisions TO %s;
-`, startup, online, online, online), nil
+GRANT SELECT ON audit.retention_policy, audit.retention_policy_revisions TO %s;
+`, startup, online, online, online, pgx.Identifier{roles.Retention}.Sanitize()), nil
 }
 
 func validateDeploymentRoles(names ...string) error {

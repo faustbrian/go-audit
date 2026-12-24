@@ -244,7 +244,7 @@ func TestRetentionPolicyRevisionPrivilegeBoundaries(t *testing.T) {
 		read      bool
 		appendRow bool
 	}{
-		{roles.Writer, false, false}, {roles.Reader, false, false}, {roles.Retention, false, false},
+		{roles.Writer, false, false}, {roles.Reader, false, false}, {roles.Retention, true, false},
 		{bootstrap, true, false}, {updater, true, true},
 	} {
 		var read, appendRow, tableInsert, update, erase, writerMember bool

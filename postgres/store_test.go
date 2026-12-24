@@ -204,15 +204,16 @@ func TestRetentionPolicyRevisionPrivilegeSQLSeparatesStartupAndOnlineAuthority(t
 		t.Fatal("dedicated revision roles rejected", err)
 	}
 	startupOnly, err := auditpostgres.RetentionPolicyRevisionPrivilegeSQL(roles, bootstrap, "")
-	if err != nil || startupOnly != "GRANT SELECT ON audit.retention_policy_revisions TO \"policy\"\"bootstrap\";\n" {
+	if err != nil || startupOnly != "GRANT SELECT ON audit.retention_policy_revisions TO \"policy\"\"bootstrap\";\nGRANT SELECT ON audit.retention_policy, audit.retention_policy_revisions TO \"audit-retention\";\n" {
 		t.Fatal("read-only migration must not require or authorize an updater", err)
 	}
 	lines := strings.Split(strings.TrimSpace(sql), "\n")
-	if len(lines) != 4 ||
+	if len(lines) != 5 ||
 		lines[0] != `GRANT SELECT ON audit.retention_policy_revisions TO "policy""bootstrap";` ||
 		lines[1] != `GRANT USAGE ON SCHEMA audit TO "policy""updater";` ||
 		lines[2] != `GRANT SELECT ON audit.retention_policy, audit.retention_policy_revisions TO "policy""updater";` ||
-		lines[3] != `GRANT INSERT (version, standard_nanoseconds, protected_nanoseconds, effective_at, accepted_at, tenant_id, command_id, audit_event_index, reason) ON audit.retention_policy_revisions TO "policy""updater";` {
+		lines[3] != `GRANT INSERT (version, standard_nanoseconds, protected_nanoseconds, effective_at, accepted_at, tenant_id, command_id, audit_event_index, reason) ON audit.retention_policy_revisions TO "policy""updater";` ||
+		lines[4] != `GRANT SELECT ON audit.retention_policy, audit.retention_policy_revisions TO "audit-retention";` {
 		t.Fatalf("unexpected revision grants: %s", sql)
 	}
 }

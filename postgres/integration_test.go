@@ -773,6 +773,7 @@ func TestPostgreSQLRetentionPreservesRecordIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	initializeTestRetentionPolicy(t, ctx, pool)
 	retention, err := auditpostgres.NewRetentionAdmin(pool, auditpostgres.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -1144,6 +1145,7 @@ func TestPostgreSQLBackupRestoreAndReconciliation(t *testing.T) {
 	if !restoredDigest || !restoredHold || !restoredIndexes || !restoredTriggers {
 		t.Fatalf("restored integrity/hold/index/trigger state = %t/%t/%t/%t", restoredDigest, restoredHold, restoredIndexes, restoredTriggers)
 	}
+	initializeTestRetentionPolicy(t, ctx, restoredPool)
 	restoredRetention, err := auditpostgres.NewRetentionAdmin(restoredPool, auditpostgres.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -1344,6 +1346,7 @@ func TestPostgreSQLAppendQueryIdempotencyAndWriterPrivileges(t *testing.T) {
 		}
 	}
 
+	initializeTestRetentionPolicy(t, ctx, pool)
 	retention, err := auditpostgres.NewRetentionAdmin(pool, auditpostgres.Config{})
 	if err != nil {
 		t.Fatal(err)
@@ -2165,6 +2168,19 @@ func TestPostgreSQLVersionMatrixUsesImmutableImages(t *testing.T) {
 		}
 	}()
 	_ = postgresImage("13")
+}
+
+// initializeTestRetentionPolicy initializes a 90-day standard and 365-day
+// protected policy, which retention planning and application require.
+func initializeTestRetentionPolicy(t testing.TB, ctx context.Context, pool *pgxpool.Pool) {
+	t.Helper()
+	store, err := auditpostgres.NewRetentionPolicyStore(pool)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Initialize(ctx, auditpostgres.RetentionPolicyDefaults{Standard: 90 * 24 * time.Hour, Protected: 365 * 24 * time.Hour}); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func postgresRecord(t testing.TB, id, tenant, action string, recordedAt time.Time) audit.Record {
