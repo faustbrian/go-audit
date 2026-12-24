@@ -55,6 +55,16 @@ CREATE TRIGGER retention_deletion_plans_server_time
     BEFORE INSERT ON audit.retention_deletion_plans
     FOR EACH ROW EXECUTE FUNCTION audit.set_retention_deletion_plan_time();
 
+CREATE FUNCTION audit.set_retention_deletion_receipt_time() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, audit, pg_temp
+AS $$
+BEGIN
+    NEW.evaluated_at := now();
+    RETURN NEW;
+END;
+$$;
+
 CREATE FUNCTION audit.reject_self_confirmed_retention_deletion() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog, audit, pg_temp
@@ -106,6 +116,9 @@ CREATE TRIGGER retention_deletion_candidates_reject_change
 CREATE TRIGGER retention_deletion_confirmations_reject_change
     BEFORE UPDATE OR DELETE OR TRUNCATE ON audit.retention_deletion_confirmations
     FOR EACH STATEMENT EXECUTE FUNCTION audit.reject_record_identity_change();
+CREATE TRIGGER retention_deletion_receipts_server_time
+    BEFORE INSERT ON audit.retention_deletion_receipts
+    FOR EACH ROW EXECUTE FUNCTION audit.set_retention_deletion_receipt_time();
 CREATE TRIGGER retention_deletion_receipts_reject_change
     BEFORE UPDATE OR DELETE OR TRUNCATE ON audit.retention_deletion_receipts
     FOR EACH STATEMENT EXECUTE FUNCTION audit.reject_record_identity_change();
@@ -165,6 +178,7 @@ REVOKE ALL ON FUNCTION audit.append_retention_deletion_record(
 ) FROM PUBLIC;
 REVOKE ALL ON FUNCTION audit.reject_self_confirmed_retention_deletion() FROM PUBLIC;
 REVOKE ALL ON FUNCTION audit.set_retention_deletion_plan_time() FROM PUBLIC;
+REVOKE ALL ON FUNCTION audit.set_retention_deletion_receipt_time() FROM PUBLIC;
 
 -- +migrations Down
 DO $$ BEGIN

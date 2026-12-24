@@ -14,6 +14,7 @@ import (
 	identity "github.com/faustbrian/go-identity"
 	kernel "github.com/faustbrian/go-identity/postgres"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 func deletionTestRequest(t *testing.T, scope audit.TenantScope) audit.RetentionRequest {
@@ -350,6 +351,22 @@ func TestRetentionDeletionEvidenceIsServerBound(t *testing.T) {
 	if err != nil || !stored.Equal(txNow) {
 		t.Fatalf("a supplied confirmed_at was kept: stored %v, now %v, %v", stored, txNow, err)
 	}
+	// A supplied receipt evaluated_at is replaced by the transaction time.
+	if err := g.admin.ConfirmDeletion(ctx, plan.Digest, "operator-b", "retention_alignment", hour()); err != nil {
+		t.Fatal(err)
+	}
+	tx, err = pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var evaluated time.Time
+	err = tx.QueryRow(ctx, `INSERT INTO audit.retention_deletion_receipts
+ (plan_digest, batch_start, batch_end, executor, deleted, held, changed, policy_version, hold_checkpoint, evaluated_at, audit_record_id)
+ VALUES ($1, 0, 1, 'operator-a', 1, 0, 0, 1, 0, now() + interval '1 day', 'forged-receipt') RETURNING evaluated_at, now()`, plan.Digest[:]).Scan(&evaluated, &txNow)
+	_ = tx.Rollback(ctx)
+	if err != nil || !evaluated.Equal(txNow) {
+		t.Fatalf("a supplied evaluated_at was kept: stored %v, now %v, %v", evaluated, txNow, err)
+	}
 	// The restricted append refuses events without matching evidence from
 	// this transaction, and any non-human actor.
 	hexDigest := hex.EncodeToString(plan.Digest[:])
@@ -359,8 +376,10 @@ func TestRetentionDeletionEvidenceIsServerBound(t *testing.T) {
 		"service actor":                  `SELECT audit.append_retention_deletion_record('r3', now(), now(), 'tenant-a', 2::smallint, 'operator-b', 'audit_retention_deletion', $1, 'identity.audit_retention.confirm_deletion', 1::smallint, '', '\x00'::bytea, '\x00'::bytea)`,
 	} {
 		var status int16
-		if err := pool.QueryRow(ctx, call, hexDigest).Scan(&status); err == nil {
-			t.Fatalf("%s was appended", name)
+		err := pool.QueryRow(ctx, call, hexDigest).Scan(&status)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "42501" {
+			t.Fatalf("%s = %v, want SQLSTATE 42501", name, err)
 		}
 	}
 	// A stored candidate recorded at or after the plan's cutoff is refused.
