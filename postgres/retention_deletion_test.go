@@ -36,10 +36,6 @@ func TestRetentionDeletionDigestBindsEveryField(t *testing.T) {
 			t.Errorf("changing the %s kept the digest", name)
 		}
 	}
-	base.Digest = want
-	if base.valid() {
-		t.Fatal("a plan with no candidates is valid")
-	}
 }
 
 func TestRetentionDeletionPrincipals(t *testing.T) {

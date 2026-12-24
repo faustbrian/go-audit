@@ -375,19 +375,25 @@ and version so the coordinator replays the original receipt.
 
 ### Offline retention deletion
 
-Migration 14 adds an offline plan, confirm and delete path for retention.
-`PlanDeletion` freezes the candidates of one bounded request, the active
-policy version and the legal-hold checkpoint of its tenant scope, under one
-repeatable snapshot, and binds them in a digest. `ConfirmDeletion` records the
-plan's single confirmation by a principal other than its planner, valid for at
-most seven days. `DeleteRecords` runs the next batch of up to 100 candidates.
-It refuses with `ErrRetentionDeletionConflict` when the policy version or the
-hold checkpoint moved since planning, still skips any held or changed record,
-and writes an append-only receipt recording the checkpoint it saw. Each
-confirmation and batch also writes a protected audit record.
+Migration 14 adds an offline plan, confirm and delete path for retention, for
+one exact tenant at a time. `PlanDeletion` freezes a bounded request's
+candidates, the active policy version and the tenant's legal-hold checkpoint
+under one repeatable snapshot, and stores the plan and its candidates under a
+digest. `ConfirmDeletion` records the plan's single confirmation by a
+principal other than its planner, valid for at most seven days after the
+database time. `DeleteRecords` runs the next batch of up to 100 stored
+candidates. It refuses with `ErrRetentionDeletionConflict` when the policy
+version or hold checkpoint moved since planning, refuses a candidate outside
+the plan's tenant or cutoff, still skips any held or changed record, and
+writes an append-only receipt recording the checkpoint it saw. Each
+confirmation and batch writes a protected audit record through
+`audit.append_retention_deletion_record`, which appends only those two
+actions about an existing plan.
 
-Apply migration 14 and `RetentionDeletionPrivilegeSQL(roles)` before use. It
-grants the retention role only what these steps read and insert.
+The planner, confirmer and executor names must come from the authenticated
+caller; this package records them but does not authenticate them. Apply
+migration 14 and `RetentionDeletionPrivilegeSQL(roles)` before use. It does
+not grant the retention role `append_record`.
 
 ## Security, performance, and operational boundaries
 

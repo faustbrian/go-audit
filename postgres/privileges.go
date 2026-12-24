@@ -143,10 +143,11 @@ GRANT INSERT (tenant_id, hold_id, version, state, record_ids, recorded_from, rec
 
 // RetentionDeletionPrivilegeSQL grants the retention role what migration 14's
 // offline plan, confirm and delete steps need: reading the active policy and
-// the legal-hold checkpoint, appending its own protected audit records, and
-// inserting confirmations and batch receipts. It grants no update or delete
-// of that evidence and no role membership. Apply after PrivilegeSQL and
-// LegalHoldPrivilegeSQL.
+// the legal-hold checkpoint, appending its own two deletion audit actions
+// through audit.append_retention_deletion_record (never append_record), and
+// inserting plans, candidates, confirmations and batch receipts. It grants no
+// update or delete of that evidence and no role membership. Apply after
+// PrivilegeSQL and LegalHoldPrivilegeSQL.
 func RetentionDeletionPrivilegeSQL(roles RoleNames) (string, error) {
 	if err := validateDeploymentRoles(roles.Writer, roles.Reader, roles.Retention); err != nil {
 		return "", err
@@ -154,10 +155,11 @@ func RetentionDeletionPrivilegeSQL(roles RoleNames) (string, error) {
 	retention := pgx.Identifier{roles.Retention}.Sanitize()
 	return fmt.Sprintf(`GRANT SELECT ON audit.retention_policy, audit.retention_policy_revisions TO %[1]s;
 GRANT SELECT (tenant_id, accepted_order) ON audit.legal_hold_revisions TO %[1]s;
-GRANT EXECUTE ON FUNCTION audit.append_record(
+GRANT EXECUTE ON FUNCTION audit.append_retention_deletion_record(
     text, timestamptz, timestamptz, text, smallint, text, text, text, text,
     smallint, text, bytea, bytea
 ) TO %[1]s;
-GRANT SELECT, INSERT ON audit.retention_deletion_confirmations, audit.retention_deletion_receipts TO %[1]s;
+GRANT SELECT, INSERT ON audit.retention_deletion_plans, audit.retention_deletion_candidates,
+    audit.retention_deletion_confirmations, audit.retention_deletion_receipts TO %[1]s;
 `, retention), nil
 }
