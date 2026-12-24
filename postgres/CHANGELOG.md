@@ -22,7 +22,6 @@
 - `RetentionPolicyRevisionPrivilegeSQL` now grants the Retention role reads
   of the active policy. Re-apply it before upgrading a process that plans or
   applies retention; without it planning fails on the policy read.
-
 - Check identity recovery plan order against the previous plan's event index
   instead of indexing back into the slice, for the Golib lint floor. Plan
   validation is unchanged.

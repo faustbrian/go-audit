@@ -27,6 +27,9 @@ type RoleNames struct {
 // Names must be distinct valid UTF-8 without NUL, at most 63 bytes, and not the
 // reserved fixed names. Identifiers are quoted, but SQL is only returned, never
 // executed; existing grants, ownership and role memberships are not audited or revoked.
+// It does not let the Retention role read the retention policy, which online
+// planning and application need: apply RetentionPolicyRevisionPrivilegeSQL,
+// which grants that SELECT, after the revision migration.
 func PrivilegeSQL(roles RoleNames) (string, error) {
 	if err := validateDeploymentRoles(roles.Writer, roles.Reader, roles.Retention); err != nil {
 		return "", err
