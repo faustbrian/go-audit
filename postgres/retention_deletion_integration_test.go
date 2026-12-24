@@ -573,6 +573,11 @@ func TestOnlineRetentionFollowsTheRetentionPolicy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	report, err := g.admin.ApplyRetentionReport(ctx, plan)
+	if err != nil || report != (RetentionApplyReport{NotEligible: 3}) {
+		t.Fatalf("apply report of in-window candidates = %#v, %v", report, err)
+	}
+	// The RetentionStore form folds them into Changed.
 	result, err := g.admin.ApplyRetention(ctx, plan)
 	if err != nil || result != (audit.RetentionApplyResult{Changed: 3}) {
 		t.Fatalf("apply of in-window candidates = %#v, %v", result, err)

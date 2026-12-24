@@ -215,57 +215,78 @@ func planRetention(ctx context.Context, q retentionQuerier, limits audit.Limits,
 	return audit.NewRetentionPlan(candidates)
 }
 
-// ApplyRetention reconciles and prunes an unchanged plan under per-record
-// advisory locking in one transaction. It does not check archive custody, the
-// original cutoff or tenant authorization: that handoff is caller-owned. It
-// does recheck the retention policy: a candidate whose retention period under
-// the policy active at application has not passed, or whose class is unknown,
-// is not pruned and counts as Changed, so a stale or forged plan cannot
-// delete a record still inside its retention period. Pruning
-// removes content but preserves identity tombstones and retention history.
-// Deleted/Held/Changed counts are confirmed only after commit; commit failure
-// returns an unknown outcome and requires reconciliation. Empty plans do no I/O.
+// RetentionApplyReport counts ApplyRetentionReport's outcomes. Deleted, Held
+// and Changed count removed candidates, newly held candidates, and candidates
+// that are missing or no longer match the planned digest. NotEligible counts
+// candidates skipped because their retention period under the policy active
+// at application has not passed or their class is unknown.
+type RetentionApplyReport struct {
+	Deleted, Held, Changed, NotEligible int
+}
+
+// ApplyRetention applies plan as ApplyRetentionReport does, for the
+// audit.RetentionStore contract. Its result has no not-eligible count, so
+// NotEligible candidates are folded into Changed; use ApplyRetentionReport to
+// tell them apart.
 func (admin *RetentionAdmin) ApplyRetention(ctx context.Context, plan audit.RetentionPlan) (audit.RetentionApplyResult, error) {
+	report, err := admin.ApplyRetentionReport(ctx, plan)
+	if err != nil {
+		return audit.RetentionApplyResult{}, err
+	}
+	return audit.RetentionApplyResult{Deleted: report.Deleted, Held: report.Held, Changed: report.Changed + report.NotEligible}, nil
+}
+
+// ApplyRetentionReport reconciles and prunes an unchanged plan under
+// per-record advisory locking in one transaction. It does not check archive
+// custody, the original cutoff or tenant authorization: that handoff is
+// caller-owned. It does recheck the retention policy: a candidate whose
+// retention period under the policy active at application has not passed,
+// or whose class is unknown, is not pruned and counts as NotEligible, so a
+// stale or forged plan cannot delete a record still inside its retention
+// period. Pruning removes content but preserves identity tombstones and
+// retention history. Counts are confirmed only after commit; commit failure
+// returns an unknown outcome and requires reconciliation. Empty plans do no I/O.
+func (admin *RetentionAdmin) ApplyRetentionReport(ctx context.Context, plan audit.RetentionPlan) (RetentionApplyReport, error) {
 	if admin == nil || admin.pool == nil || ctx == nil {
-		return audit.RetentionApplyResult{}, fmt.Errorf("%w: retention apply", audit.ErrInvalidArgument)
+		return RetentionApplyReport{}, fmt.Errorf("%w: retention apply", audit.ErrInvalidArgument)
 	}
 	if err := ctx.Err(); err != nil {
-		return audit.RetentionApplyResult{}, err
+		return RetentionApplyReport{}, err
 	}
 	candidates := plan.Candidates()
 	if len(candidates) == 0 {
-		return audit.RetentionApplyResult{}, nil
+		return RetentionApplyReport{}, nil
 	}
 	// Legal-hold safety needs each prune statement's snapshot to start after
 	// its tenant lock, which only READ COMMITTED provides.
 	tx, err := admin.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
-		return audit.RetentionApplyResult{}, audit.NewAppendError(audit.AppendRejected, &databaseError{operation: "begin retention apply", cause: err})
+		return RetentionApplyReport{}, audit.NewAppendError(audit.AppendRejected, &databaseError{operation: "begin retention apply", cause: err})
 	}
 	defer func() { _ = rollback(ctx, tx) }()
 	var now time.Time
 	if err := tx.QueryRow(ctx, `SELECT now()`).Scan(&now); err != nil {
-		return audit.RetentionApplyResult{}, audit.NewAppendError(audit.AppendRejected, &databaseError{operation: "read retention time", cause: err})
+		return RetentionApplyReport{}, audit.NewAppendError(audit.AppendRejected, &databaseError{operation: "read retention time", cause: err})
 	}
 	cutoffs, _, err := activeRetentionCutoffs(ctx, tx, now)
 	if err != nil {
-		return audit.RetentionApplyResult{}, audit.NewAppendError(audit.AppendRejected, err)
+		return RetentionApplyReport{}, audit.NewAppendError(audit.AppendRejected, err)
 	}
-	result := audit.RetentionApplyResult{}
+	result := RetentionApplyReport{}
 	for _, candidate := range candidates {
 		var eligible bool
 		err := tx.QueryRow(ctx, `SELECT `+retentionEligibleSQL(2, 3)+` FROM audit.records AS candidate WHERE candidate.record_id = $1`,
 			candidate.Record().ID(), cutoffs.standard, cutoffs.protected).Scan(&eligible)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return audit.RetentionApplyResult{}, audit.NewAppendError(audit.AppendRejected, &databaseError{operation: "check retention eligibility", cause: err})
+			return RetentionApplyReport{}, audit.NewAppendError(audit.AppendRejected, &databaseError{operation: "check retention eligibility", cause: err})
 		}
 		if err == nil && !eligible {
-			result.Changed++
+			result.NotEligible++
 			continue
 		}
 		var deleted bool
 		if err := tx.QueryRow(ctx, "SELECT audit.prune_record($1, $2)", candidate.Record().ID(), candidate.Digest()).Scan(&deleted); err != nil {
-			return audit.RetentionApplyResult{}, audit.NewAppendError(audit.AppendRejected, &databaseError{operation: "prune record", cause: err})
+			return RetentionApplyReport{}, audit.NewAppendError(audit.AppendRejected, &databaseError{operation: "prune record", cause: err})
 		}
 		if deleted {
 			result.Deleted++
@@ -284,7 +305,7 @@ func (admin *RetentionAdmin) ApplyRetention(ctx context.Context, plan audit.Rete
 		case errors.Is(err, pgx.ErrNoRows):
 			result.Changed++
 		case err != nil:
-			return audit.RetentionApplyResult{}, audit.NewAppendError(audit.AppendRejected, &databaseError{operation: "reconcile prune", cause: err})
+			return RetentionApplyReport{}, audit.NewAppendError(audit.AppendRejected, &databaseError{operation: "reconcile prune", cause: err})
 		case state == "hold":
 			result.Held++
 		case !bytes.Equal(digest, candidate.Digest()):
@@ -294,7 +315,7 @@ func (admin *RetentionAdmin) ApplyRetention(ctx context.Context, plan audit.Rete
 		}
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return audit.RetentionApplyResult{}, audit.NewAppendError(audit.AppendUnknown, &databaseError{operation: "commit retention apply", cause: err})
+		return RetentionApplyReport{}, audit.NewAppendError(audit.AppendUnknown, &databaseError{operation: "commit retention apply", cause: err})
 	}
 	return result, nil
 }

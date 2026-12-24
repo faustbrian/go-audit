@@ -382,9 +382,11 @@ class's duration. A record without a `retention.class` attribute, or with
 exactly `standard`, uses the standard duration and `protected` uses the
 protected one. Any other class is never planned, so an unrecognised class
 cannot fall back to the shorter period. A cutoff later than database time,
-or an uninitialized policy, is refused. `ApplyRetention` checks each
+or an uninitialized policy, is refused. `ApplyRetentionReport` checks each
 candidate against the policy active at application and counts one still
-inside its retention period as changed without pruning it. The retention
+inside its retention period, or of an unknown class, as `NotEligible`
+without pruning it. `ApplyRetention`, which implements the
+`audit.RetentionStore` contract, folds that count into `Changed`. The retention
 role reads the policy through the grant that
 `RetentionPolicyRevisionPrivilegeSQL` now includes; re-apply it before
 upgrading a process that plans or applies retention.

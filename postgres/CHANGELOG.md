@@ -28,6 +28,9 @@
 
 ### Added
 
+- `RetentionAdmin.ApplyRetentionReport` applies a retention plan like
+  `ApplyRetention` and reports candidates skipped by the retention policy
+  separately as `NotEligible`.
 - Add offline retention deletion for one exact tenant. Migration 14 stores
   plans and their candidates, single-use distinct-principal confirmations and
   append-only batch receipts. `DeleteRecords` reads candidates only from

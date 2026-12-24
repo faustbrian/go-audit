@@ -234,6 +234,10 @@ func TestRetentionApplyReconcilesEveryBoundary(t *testing.T) {
 	if result, err := admin.ApplyRetention(context.Background(), plan); err != nil || result != (audit.RetentionApplyResult{Changed: 1}) {
 		t.Fatalf("ineligible ApplyRetention() = %#v, %v", result, err)
 	}
+	admin.pool = &fakeDatabase{tx: &fakeTx{rows: append(applyPolicyRows(), boolRow(false))}}
+	if report, err := admin.ApplyRetentionReport(context.Background(), plan); err != nil || report != (RetentionApplyReport{NotEligible: 1}) {
+		t.Fatalf("ineligible ApplyRetentionReport() = %#v, %v", report, err)
+	}
 	admin.pool = &fakeDatabase{tx: &fakeTx{rows: []pgx.Row{timeRow(time.Now()), fakeRow{scan: func(...any) error { return pgx.ErrNoRows }}}}}
 	if _, err := admin.ApplyRetention(context.Background(), plan); !errors.Is(err, ErrRetentionPolicyNotInitialized) {
 		t.Fatalf("uninitialized-policy ApplyRetention() error = %v", err)
