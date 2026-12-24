@@ -35,6 +35,13 @@ type policyUpdateTestGraph struct {
 
 func newPolicyUpdateTestGraph(t *testing.T, ctx context.Context, pool *pgxpool.Pool) policyUpdateTestGraph {
 	t.Helper()
+	return newPolicyUpdateTestGraphWith(t, ctx, pool, nil)
+}
+
+// newPolicyUpdateTestGraphWith registers owner(phase) as the audit and feature
+// contributor when owner is set, so an extending owner shares the graph.
+func newPolicyUpdateTestGraphWith(t *testing.T, ctx context.Context, pool *pgxpool.Pool, owner func(*RetentionPolicyUpdateContributor) kernel.Contributor) policyUpdateTestGraph {
+	t.Helper()
 	history, err := (kernel.MigrationSource{}).Load(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +79,11 @@ func newPolicyUpdateTestGraph(t *testing.T, ctx context.Context, pool *pgxpool.P
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry, err := kernel.NewContributorRegistry([]kernel.Contributor{repository, phase, &auditLifecyclePhase{}})
+	var registered kernel.Contributor = phase
+	if owner != nil {
+		registered = owner(phase)
+	}
+	registry, err := kernel.NewContributorRegistry([]kernel.Contributor{repository, registered, &auditLifecyclePhase{}})
 	if err != nil {
 		t.Fatal(err)
 	}

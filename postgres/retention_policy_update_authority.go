@@ -49,7 +49,7 @@ func (c *RetentionPolicyUpdateContributor) CheckFeatureCommit(ctx context.Contex
 	if c == nil || ctx == nil {
 		return invalidPolicyUpdate()
 	}
-	if err := w.RequireFeatureExecutionCommand(ctx, c, command); err != nil {
+	if err := w.RequireFeatureExecutionCommand(ctx, c.registered(), command); err != nil {
 		return err
 	}
 	if _, _, _, err := c.policyUpdateInvocation(w, command); err != nil {
@@ -62,7 +62,7 @@ func (c *RetentionPolicyUpdateContributor) CheckFeatureCommit(ctx context.Contex
 }
 
 func (c *RetentionPolicyUpdateContributor) policyUpdateInvocation(w kernel.Work, command identity.Command) (identity.CommandBinding, kernel.FeatureRegistration, RetentionPolicyUpdate, error) {
-	binding, registration, lifecycle, err := w.FeatureScope(c)
+	binding, registration, lifecycle, err := w.FeatureScope(c.registered())
 	if err != nil {
 		return identity.CommandBinding{}, kernel.FeatureRegistration{}, RetentionPolicyUpdate{}, err
 	}

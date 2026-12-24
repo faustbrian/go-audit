@@ -91,7 +91,8 @@ func (admin *RetentionAdmin) AppendRetentionEvent(ctx context.Context, event aud
 }
 
 // PlanRetention returns bounded, stable, digest-bound candidates that are not
-// held at query time, selected by recording-time/ID order and returned sorted by
+// held at query time, either by a record hold event or by an active, unexpired
+// legal hold (migration 13), selected by recording-time/ID order and returned sorted by
 // record ID for later lock ordering. Callers must archive and independently verify
 // the complete plan before application; this method never writes an archive.
 func (admin *RetentionAdmin) PlanRetention(ctx context.Context, request audit.RetentionRequest) (audit.RetentionPlan, error) {
@@ -119,6 +120,7 @@ func (admin *RetentionAdmin) PlanRetention(ctx context.Context, request audit.Re
 		WHERE record_id = candidate.record_id
 		ORDER BY accepted_order DESC LIMIT 1
 	), 'release') <> 'hold'
+	AND NOT audit.record_legally_held(candidate.tenant_id, candidate.record_id, candidate.recorded_at, candidate.action, now())
 	ORDER BY candidate.recorded_at, candidate.record_id LIMIT $`)
 	args = append(args, request.Limit())
 	statement.WriteString(strconv.Itoa(len(args)))
@@ -183,11 +185,13 @@ func (admin *RetentionAdmin) ApplyRetention(ctx context.Context, plan audit.Rete
 		}
 		var digest []byte
 		var state string
-		err := tx.QueryRow(ctx, `SELECT candidate.canonical_sha256, COALESCE((
-			SELECT event_kind FROM audit.retention_events
-			WHERE record_id = candidate.record_id
-			ORDER BY accepted_order DESC LIMIT 1
-		), 'release') FROM audit.records AS candidate WHERE candidate.record_id = $1`, candidate.Record().ID()).Scan(&digest, &state)
+		err := tx.QueryRow(ctx, `SELECT candidate.canonical_sha256, CASE
+			WHEN audit.record_legally_held(candidate.tenant_id, candidate.record_id, candidate.recorded_at, candidate.action, now()) THEN 'hold'
+			ELSE COALESCE((
+				SELECT event_kind FROM audit.retention_events
+				WHERE record_id = candidate.record_id
+				ORDER BY accepted_order DESC LIMIT 1
+			), 'release') END FROM audit.records AS candidate WHERE candidate.record_id = $1`, candidate.Record().ID()).Scan(&digest, &state)
 		switch {
 		case errors.Is(err, pgx.ErrNoRows):
 			result.Changed++

@@ -10,6 +10,13 @@
 
 ### Added
 
+- Add audit legal holds. Migration 13 adds immutable hold revisions scoped to
+  listed records or a recording window, and retention planning and pruning
+  skip records under an active, unexpired hold. `LegalHoldContributor` extends
+  the policy-update owner with create, update and release. Planning now needs
+  migration 13; apply `LegalHoldPrivilegeSQL` for the retention role and the
+  hold updater.
+
 - Stage encrypted, bounded audit export results with their protected Identity
   command. Migration 12 adds exact linked custody with inherited expiry and
   optional role grants; it does not change ordinary audit records or grants.

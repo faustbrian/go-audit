@@ -345,6 +345,30 @@ an online updater. Older adapters read only bootstrap version 1 and would
 ignore accepted revisions. Once a revision is accepted, even if it is not
 active yet, do not roll readers back to a bootstrap-only adapter.
 
+### Legal holds
+
+Migration 13 adds immutable legal-hold revisions. A hold protects records in
+its command tenant, either a list of up to 100 record IDs or a recording-time
+window with an optional action filter, until it is released or its optional
+expiry passes. Retention planning and pruning skip records under an active,
+unexpired hold. An expired hold stops protecting records only when a plan or
+prune checks it. Hold writers and pruning share one transaction lock, so a
+prune never commits around a new hold.
+
+Apply migration 13 before upgrading any process that plans or applies
+retention, because planning now reads the hold function. Then apply
+`LegalHoldPrivilegeSQL(roles, updaterRole)`. It lets the retention role
+evaluate holds and gives a separate online updater only hold-revision reads
+and inserts.
+
+To accept hold changes, register `NewGuardedLegalHoldContributor` in place of
+the policy-update contributor. It keeps the policy update and adds create,
+update and release, each with one protected audit. The guard rechecks fresh
+privacy-administrator authority before the insert and again before commit.
+Update and release are fenced by the expected version, and a released hold
+cannot change again. For repeatable release, derive one command ID per hold
+and version so the coordinator replays the original receipt.
+
 ## Security, performance, and operational boundaries
 
 Redact records before persistence; never store credentials, unrestricted

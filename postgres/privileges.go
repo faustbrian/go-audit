@@ -123,3 +123,20 @@ func validateDeploymentRoles(names ...string) error {
 	}
 	return nil
 }
+
+// LegalHoldPrivilegeSQL grants the access migration 13 adds. The retention
+// role may evaluate legal holds while planning; a separate online updater
+// receives only legal-hold revision SELECT and the inserted columns. It grants
+// no role membership and replaces no authorization. Apply after PrivilegeSQL.
+func LegalHoldPrivilegeSQL(roles RoleNames, updater string) (string, error) {
+	if err := validateDeploymentRoles(roles.Writer, roles.Reader, roles.Retention, updater); err != nil {
+		return "", err
+	}
+	retention := pgx.Identifier{roles.Retention}.Sanitize()
+	quoted := pgx.Identifier{updater}.Sanitize()
+	return fmt.Sprintf(`GRANT EXECUTE ON FUNCTION audit.record_legally_held(text, text, timestamptz, text, timestamptz) TO %s;
+GRANT USAGE ON SCHEMA audit TO %s;
+GRANT SELECT ON audit.legal_hold_revisions TO %s;
+GRANT INSERT (tenant_id, hold_id, version, state, record_ids, recorded_from, recorded_before, actions, authority, reason, expires_at, accepted_at, command_id, audit_event_index) ON audit.legal_hold_revisions TO %s;
+`, retention, quoted, quoted, quoted), nil
+}

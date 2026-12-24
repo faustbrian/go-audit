@@ -62,6 +62,16 @@ type RetentionPolicyUpdateContributor struct {
 	*IdentityContributor
 	reasons   map[string]struct{}
 	authority RetentionPolicyUpdateAuthority
+	// owner is the registered instance when another contributor embeds this
+	// one; Work identity checks must name the instance the registry holds.
+	owner kernel.FeatureExecutionContributor
+}
+
+func (c *RetentionPolicyUpdateContributor) registered() kernel.FeatureExecutionContributor {
+	if c.owner != nil {
+		return c.owner
+	}
+	return c
 }
 
 // NewRetentionPolicyUpdateContributor validates and snapshots a selected native
@@ -163,7 +173,7 @@ func (c *RetentionPolicyUpdateContributor) ApplyFeature(ctx context.Context, w k
 	if c == nil || ctx == nil {
 		return identity.FeatureReceipt{}, invalidPolicyUpdate()
 	}
-	if err := w.RequireFeatureCommand(ctx, c, command); err != nil {
+	if err := w.RequireFeatureCommand(ctx, c.registered(), command); err != nil {
 		return identity.FeatureReceipt{}, err
 	}
 	binding, registration, input, err := c.policyUpdateInvocation(w, command)
@@ -208,7 +218,7 @@ func (c *RetentionPolicyUpdateContributor) RecoverParticipant(ctx context.Contex
 	if binding.OperationID != kernel.AuditRetentionPolicyUpdateRegistration().Operation.OperationID {
 		return c.IdentityContributor.RecoverParticipant(ctx, w)
 	}
-	_, registration, lifecycle, err := w.FeatureScope(c)
+	_, registration, lifecycle, err := w.FeatureScope(c.registered())
 	if err != nil || registration != kernel.AuditRetentionPolicyUpdateRegistration() {
 		return kernel.RecoveryUnknown, invalidPolicyUpdate()
 	}
