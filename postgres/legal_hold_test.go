@@ -1,6 +1,7 @@
 package postgres
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -21,13 +22,18 @@ func legalHoldBinding(t *testing.T, registration kernel.FeatureRegistration, hol
 	return identity.CommandBinding{CommandID: id, TenantID: "tenant-a", UserID: "privacy-admin", ActorID: "privacy-admin", ActorKind: authorization.SubjectUser, OperationID: registration.Operation.OperationID, PolicyID: "privacy-policy", PolicyVersion: 9, SchemaID: registration.Operation.SchemaID, SchemaVersion: registration.Operation.SchemaVersion, CorrelationID: string(id), RecordID: hold}
 }
 
+// allowLegalHold is the test guard; production guards recheck authority.
+func allowLegalHold(context.Context, kernel.Work, *LegalHoldContributor, identity.Command) error {
+	return nil
+}
+
 func legalHoldTestContributor(t *testing.T) *LegalHoldContributor {
 	t.Helper()
 	policy, err := NewRetentionPolicyUpdateContributor(RetentionPolicyUpdateConfig{Audit: Config{}, Reasons: []string{"retention_alignment"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	holds, err := NewLegalHoldContributor(LegalHoldConfig{Policy: policy, Authorities: []string{"court_order", "regulator.request"}, Reasons: []string{"litigation"}})
+	holds, err := NewLegalHoldContributor(LegalHoldConfig{Policy: policy, Authorities: []string{"court_order", "regulator.request"}, Reasons: []string{"litigation"}}, allowLegalHold)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,14 +216,14 @@ func TestLegalHoldConfigurationRejectsInvalidCodes(t *testing.T) {
 		{Policy: policy, Authorities: []string{"Court"}, Reasons: []string{"litigation"}},
 		{Policy: policy, Authorities: []string{"court_order", "court_order"}, Reasons: []string{"litigation"}},
 	} {
-		if _, err := NewLegalHoldContributor(config); err == nil {
+		if _, err := NewLegalHoldContributor(config, allowLegalHold); err == nil {
 			t.Fatalf("invalid configuration %#v was accepted", config)
 		}
 	}
-	if _, err := NewGuardedLegalHoldContributor(LegalHoldConfig{Policy: policy, Authorities: []string{"court_order"}, Reasons: []string{"litigation"}}, nil); err == nil {
+	if _, err := NewLegalHoldContributor(LegalHoldConfig{Policy: policy, Authorities: []string{"court_order"}, Reasons: []string{"litigation"}}, nil); err == nil {
 		t.Fatal("nil guard was accepted")
 	}
-	c, err := NewLegalHoldContributor(LegalHoldConfig{Policy: policy, Authorities: []string{"court_order"}, Reasons: []string{"litigation"}})
+	c, err := NewLegalHoldContributor(LegalHoldConfig{Policy: policy, Authorities: []string{"court_order"}, Reasons: []string{"litigation"}}, allowLegalHold)
 	if err != nil {
 		t.Fatal(err)
 	}

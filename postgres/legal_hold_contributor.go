@@ -69,9 +69,12 @@ type LegalHoldContributor struct {
 }
 
 // NewLegalHoldContributor validates and snapshots the configuration without
-// I/O. Apply audit migration 13 and LegalHoldPrivilegeSQL before use.
-func NewLegalHoldContributor(config LegalHoldConfig) (*LegalHoldContributor, error) {
-	if config.Policy == nil || config.Policy.IdentityContributor == nil {
+// I/O. guard is required: hold changes fail closed without a recheck of the
+// composing workflow's fresh privacy-administrator authority. The policy
+// update keeps the authority configured on its own contributor. Apply audit
+// migration 13 and LegalHoldPrivilegeSQL before use.
+func NewLegalHoldContributor(config LegalHoldConfig, guard LegalHoldAuthority) (*LegalHoldContributor, error) {
+	if guard == nil || config.Policy == nil || config.Policy.IdentityContributor == nil {
 		return nil, invalidLegalHold()
 	}
 	authorities, ok := legalHoldCodes(config.Authorities)
@@ -85,23 +88,8 @@ func NewLegalHoldContributor(config LegalHoldConfig) (*LegalHoldContributor, err
 	// Embed a copy so Work identity checks on the policy update name this
 	// registered instance without changing the caller's contributor.
 	policy := *config.Policy
-	c := &LegalHoldContributor{RetentionPolicyUpdateContributor: &policy, authorities: authorities, reasons: reasons}
+	c := &LegalHoldContributor{RetentionPolicyUpdateContributor: &policy, authorities: authorities, reasons: reasons, authority: guard}
 	policy.owner = c
-	return c, nil
-}
-
-// NewGuardedLegalHoldContributor is NewLegalHoldContributor with a required
-// immutable authority for the three hold features. The policy update keeps the
-// authority configured on its own contributor.
-func NewGuardedLegalHoldContributor(config LegalHoldConfig, guard LegalHoldAuthority) (*LegalHoldContributor, error) {
-	if guard == nil {
-		return nil, invalidLegalHold()
-	}
-	c, err := NewLegalHoldContributor(config)
-	if err != nil {
-		return nil, err
-	}
-	c.authority = guard
 	return c, nil
 }
 
@@ -229,7 +217,8 @@ func (c *LegalHoldContributor) ValidateFeatureCommand(command identity.Command, 
 	return nil
 }
 
-const legalHoldLockSQL = `SELECT pg_advisory_xact_lock(hashtextextended('audit.legal_hold_revisions', 0))`
+// legalHoldLockSQL takes the exclusive per-tenant lock prune_record shares.
+const legalHoldLockSQL = `SELECT pg_advisory_xact_lock(hashtextextended('audit.legal_hold_revisions:' || $1::text, 0))`
 
 const insertLegalHoldCreateSQL = `INSERT INTO audit.legal_hold_revisions
  (tenant_id,hold_id,version,state,record_ids,recorded_from,recorded_before,actions,authority,reason,expires_at,accepted_at,command_id,audit_event_index)
@@ -292,12 +281,13 @@ func (c *LegalHoldContributor) ApplyFeature(ctx context.Context, w kernel.Work, 
 	if err != nil || len(raw) != 16 {
 		return identity.FeatureReceipt{}, invalidLegalHold()
 	}
-	if c.authority != nil {
-		if err := c.authority(ctx, w, c, command); err != nil {
-			return identity.FeatureReceipt{}, err
-		}
+	if c.authority == nil {
+		return identity.FeatureReceipt{}, invalidLegalHold()
 	}
-	if _, err := w.Exec(ctx, legalHoldLockSQL); err != nil {
+	if err := c.authority(ctx, w, c, command); err != nil {
+		return identity.FeatureReceipt{}, err
+	}
+	if _, err := w.Exec(ctx, legalHoldLockSQL, string(binding.TenantID)); err != nil {
 		return identity.FeatureReceipt{}, err
 	}
 	now, err := w.DatabaseTime(ctx)
@@ -364,10 +354,10 @@ func (c *LegalHoldContributor) CheckFeatureCommit(ctx context.Context, w kernel.
 	if _, _, _, err := c.legalHoldInvocation(w, command); err != nil {
 		return err
 	}
-	if c.authority != nil {
-		return c.authority(ctx, w, c, command)
+	if c.authority == nil {
+		return invalidLegalHold()
 	}
-	return nil
+	return c.authority(ctx, w, c, command)
 }
 
 // RecoverParticipant combines retained native audit identity with the exact

@@ -25,10 +25,15 @@ type legalHoldTestGraph struct {
 
 func newLegalHoldTestGraph(t *testing.T, ctx context.Context, pool *pgxpool.Pool) legalHoldTestGraph {
 	t.Helper()
+	return newGuardedLegalHoldTestGraph(t, ctx, pool, allowLegalHold)
+}
+
+func newGuardedLegalHoldTestGraph(t *testing.T, ctx context.Context, pool *pgxpool.Pool, guard LegalHoldAuthority) legalHoldTestGraph {
+	t.Helper()
 	var holds *LegalHoldContributor
 	graph := newPolicyUpdateTestGraphWith(t, ctx, pool, func(policy *RetentionPolicyUpdateContributor) kernel.Contributor {
 		var err error
-		holds, err = NewLegalHoldContributor(LegalHoldConfig{Policy: policy, Authorities: []string{"court_order"}, Reasons: []string{"litigation"}})
+		holds, err = NewLegalHoldContributor(LegalHoldConfig{Policy: policy, Authorities: []string{"court_order"}, Reasons: []string{"litigation"}}, guard)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -345,5 +350,164 @@ func TestLegalHoldPrivilegeBoundaries(t *testing.T) {
 	}
 	if _, err := admin.PlanRetention(ctx, request); err != nil {
 		t.Fatal("the retention role cannot plan with legal holds", err)
+	}
+}
+
+// TestLegalHoldPruneWaitsForAnUncommittedHold holds a create open at its
+// pre-commit authority check, after the revision insert, then proves a prune
+// of the covered record blocks on the tenant lock and, once the hold commits,
+// sees it and refuses to delete.
+func TestLegalHoldPruneWaitsForAnUncommittedHold(t *testing.T) {
+	ctx, pool := retentionPolicyTestDatabase(t)
+	reached, release := make(chan struct{}), make(chan struct{})
+	calls := 0
+	guard := func(ctx context.Context, _ kernel.Work, _ *LegalHoldContributor, _ identity.Command) error {
+		calls++
+		if calls == 2 { // CheckFeatureCommit: the insert is staged, the lock held.
+			close(reached)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}
+	g := newGuardedLegalHoldTestGraph(t, ctx, pool, guard)
+	record, digest := g.appendHoldTestRecord(t, ctx, "identity.user.create")
+	created := make(chan error, 1)
+	go func() {
+		_, err := g.create(ctx, legalHoldBinding(t, kernel.AuditRetentionLegalHoldCreateRegistration(), "hold-race"), LegalHoldChange{Scope: LegalHoldScope{RecordIDs: []string{record.ID()}}, Authority: "court_order", Reason: "litigation"})
+		created <- err
+	}()
+	select {
+	case <-reached:
+	case err := <-created:
+		t.Fatal("create finished before its commit check", err)
+	}
+	pruned := make(chan struct {
+		deleted bool
+		err     error
+	}, 1)
+	go func() {
+		var deleted bool
+		err := pool.QueryRow(ctx, `SELECT audit.prune_record($1, $2)`, record.ID(), digest).Scan(&deleted)
+		pruned <- struct {
+			deleted bool
+			err     error
+		}{deleted, err}
+	}()
+	waiting := false
+	for deadline := time.Now().Add(10 * time.Second); !waiting && time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+		select {
+		case outcome := <-pruned:
+			close(release)
+			t.Fatalf("prune finished while the hold was uncommitted: %#v", outcome)
+		default:
+		}
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND wait_event='advisory' AND query LIKE '%prune_record%')`).Scan(&waiting); err != nil {
+			close(release)
+			t.Fatal(err)
+		}
+	}
+	close(release)
+	if !waiting {
+		t.Fatal("prune did not wait on the tenant legal-hold lock")
+	}
+	if err := <-created; err != nil {
+		t.Fatal(err)
+	}
+	if outcome := <-pruned; outcome.err != nil || outcome.deleted {
+		t.Fatalf("prune after the hold committed = %#v", outcome)
+	}
+}
+
+func TestLegalHoldPruneRequiresReadCommitted(t *testing.T) {
+	ctx, pool := retentionPolicyTestDatabase(t)
+	g := newLegalHoldTestGraph(t, ctx, pool)
+	record, digest := g.appendHoldTestRecord(t, ctx, "identity.user.create")
+	for _, level := range []pgx.TxIsoLevel{pgx.RepeatableRead, pgx.Serializable} {
+		tx, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: level})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var deleted bool
+		err = tx.QueryRow(ctx, `SELECT audit.prune_record($1, $2)`, record.ID(), digest).Scan(&deleted)
+		_ = tx.Rollback(ctx)
+		if !errors.Is(&databaseError{operation: "prune", cause: err}, ErrRetentionIsolation) {
+			t.Fatalf("%s prune = %v, %v", level, deleted, err)
+		}
+	}
+	// ApplyRetention selects READ COMMITTED even when the session default
+	// is stricter.
+	config := pool.Config()
+	config.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		_, err := conn.Exec(ctx, `SET default_transaction_isolation = 'repeatable read'`)
+		return err
+	}
+	strict, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(strict.Close)
+	admin, err := NewRetentionAdmin(strict, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tenant, _ := audit.Tenant("tenant-a")
+	request, err := audit.NewRetentionRequest(audit.RetentionRequestInput{Tenant: tenant, Before: time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond), Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := admin.PlanRetention(ctx, request)
+	if err != nil || len(plan.Candidates()) != 1 {
+		t.Fatalf("plan = %d, %v", len(plan.Candidates()), err)
+	}
+	result, err := admin.ApplyRetention(ctx, plan)
+	if err != nil || result.Deleted != 1 {
+		t.Fatalf("apply under a repeatable-read default = %#v, %v", result, err)
+	}
+}
+
+func TestLegalHoldReadinessIsTyped(t *testing.T) {
+	ctx, pool := retentionPolicyTestDatabase(t)
+	prefix := pool.Config().ConnConfig.Database
+	roles := RoleNames{Writer: prefix + "_writer", Reader: prefix + "_reader", Retention: prefix + "_retention"}
+	for _, name := range []string{roles.Writer, roles.Reader, roles.Retention} {
+		if _, err := pool.Exec(ctx, "CREATE ROLE "+pgx.Identifier{name}.Sanitize()+" NOLOGIN"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ordinary, err := PrivilegeSQL(roles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, ordinary); err != nil {
+		t.Fatal(err)
+	}
+	tenant, _ := audit.Tenant("tenant-a")
+	request, err := audit.NewRetentionRequest(audit.RetentionRequestInput{Tenant: tenant, Before: time.Now().UTC().Truncate(time.Microsecond), Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ungranted, err := NewRetentionAdmin(retentionPolicyTestRolePool(t, pool, roles.Retention), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ungranted.PlanRetention(ctx, request); !errors.Is(err, ErrLegalHoldsUnavailable) {
+		t.Fatalf("plan without LegalHoldPrivilegeSQL = %v", err)
+	}
+	if _, err := pool.Exec(ctx, `ALTER FUNCTION audit.record_legally_held(text, text, timestamptz, text, timestamptz) RENAME TO record_legally_held_removed`); err != nil {
+		t.Fatal(err)
+	}
+	owner, err := NewRetentionAdmin(pool, Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.PlanRetention(ctx, request); !errors.Is(err, ErrLegalHoldsUnavailable) {
+		t.Fatalf("plan without migration 13 = %v", err)
+	}
+	if errors.Is(&databaseError{operation: "x", cause: errors.New("other")}, ErrLegalHoldsUnavailable) {
+		t.Fatal("an unrelated failure was classified as missing legal holds")
 	}
 }

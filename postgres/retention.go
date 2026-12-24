@@ -168,7 +168,9 @@ func (admin *RetentionAdmin) ApplyRetention(ctx context.Context, plan audit.Rete
 	if len(candidates) == 0 {
 		return audit.RetentionApplyResult{}, nil
 	}
-	tx, err := admin.pool.BeginTx(ctx, pgx.TxOptions{})
+	// Legal-hold safety needs each prune statement's snapshot to start after
+	// its tenant lock, which only READ COMMITTED provides.
+	tx, err := admin.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
 	if err != nil {
 		return audit.RetentionApplyResult{}, audit.NewAppendError(audit.AppendRejected, &databaseError{operation: "begin retention apply", cause: err})
 	}

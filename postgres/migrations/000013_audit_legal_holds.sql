@@ -63,7 +63,7 @@ CREATE FUNCTION audit.record_legally_held(
 LANGUAGE sql
 STABLE
 SECURITY DEFINER
-SET search_path = pg_catalog, audit
+SET search_path = pg_catalog, audit, pg_temp
 AS $$
     SELECT EXISTS (
         SELECT 1 FROM audit.legal_hold_revisions AS hold
@@ -82,21 +82,34 @@ $$;
 
 REVOKE ALL ON FUNCTION audit.record_legally_held(text, text, timestamptz, text, timestamptz) FROM PUBLIC;
 
--- Hold writers take the exclusive form of this transaction lock and pruning
--- takes the shared form, so a committed hold is always visible to the prune
--- statement that runs after it and no prune commits around a new hold.
+-- Each tenant has one legal-hold transaction lock. Hold writers take its
+-- exclusive form and pruning takes the shared form before deleting. Under
+-- READ COMMITTED the DELETE statement's snapshot starts after the lock is
+-- granted, so it sees every hold committed before it and no hold commits
+-- while the prune is open. A REPEATABLE READ or SERIALIZABLE snapshot could
+-- predate a committed hold, so pruning refuses any other isolation level.
+-- A record's tenant is immutable, so it is read before the lock is taken.
+-- The key is hashtextextended('audit.legal_hold_revisions:' || tenant, 0).
 CREATE OR REPLACE FUNCTION audit.prune_record(
     target_record_id text,
     expected_digest bytea
 ) RETURNS boolean
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, audit
+SET search_path = pg_catalog, audit, pg_temp
 AS $$
 DECLARE
     removed_count integer;
+    record_tenant_id text;
 BEGIN
-    PERFORM pg_advisory_xact_lock_shared(hashtextextended('audit.legal_hold_revisions', 0));
+    IF current_setting('transaction_isolation') <> 'read committed' THEN
+        RAISE EXCEPTION 'audit pruning requires READ COMMITTED isolation'
+            USING ERRCODE = '25001';
+    END IF;
+    SELECT tenant_id INTO record_tenant_id FROM audit.records WHERE record_id = target_record_id;
+    IF record_tenant_id IS NOT NULL THEN
+        PERFORM pg_advisory_xact_lock_shared(hashtextextended('audit.legal_hold_revisions:' || record_tenant_id, 0));
+    END IF;
     PERFORM pg_advisory_xact_lock(hashtextextended(target_record_id, 0));
     DELETE FROM audit.records AS candidate
     WHERE candidate.record_id = target_record_id

@@ -2,12 +2,23 @@ package postgres
 
 import (
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	identity "github.com/faustbrian/go-identity"
+)
+
+var (
+	// ErrLegalHoldsUnavailable classifies a retention plan or apply that could
+	// not evaluate legal holds because migration 13 or LegalHoldPrivilegeSQL
+	// has not been applied for the calling role. It never means "not held".
+	ErrLegalHoldsUnavailable = errors.New("audit/postgres: legal holds are not installed or not granted")
+	// ErrRetentionIsolation classifies pruning refused outside READ COMMITTED,
+	// where a snapshot could predate a committed legal hold.
+	ErrRetentionIsolation = errors.New("audit/postgres: retention pruning requires READ COMMITTED")
 )
 
 const (
