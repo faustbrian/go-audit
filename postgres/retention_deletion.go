@@ -155,10 +155,11 @@ func (admin *RetentionAdmin) PlanDeletion(ctx context.Context, planner string, r
 	plan := RetentionDeletionPlan{Planner: planner, Request: request, PolicyVersion: policy.Version, HoldCheckpoint: checkpoint,
 		PlannedAt: now.UTC().Truncate(time.Microsecond), Candidates: candidates}
 	plan.Digest = plan.digest()
+	// The database sets planned_at to the same transaction time read above.
 	if _, err := tx.Exec(ctx, `INSERT INTO audit.retention_deletion_plans
- (plan_digest, planner, tenant_id, recorded_before, candidate_limit, candidate_count, policy_version, hold_checkpoint, planned_at)
- VALUES ($1, $2, $3, $4, $5, $6, $7::numeric, $8, $9)`,
-		plan.Digest[:], planner, tenant, request.Before(), int64(request.Limit()), len(list), strconv.FormatUint(policy.Version, 10), checkpoint, plan.PlannedAt); err != nil {
+ (plan_digest, planner, tenant_id, recorded_before, candidate_limit, candidate_count, policy_version, hold_checkpoint)
+ VALUES ($1, $2, $3, $4, $5, $6, $7::numeric, $8)`,
+		plan.Digest[:], planner, tenant, request.Before(), int64(request.Limit()), len(list), strconv.FormatUint(policy.Version, 10), checkpoint); err != nil {
 		return RetentionDeletionPlan{}, &databaseError{operation: "insert retention deletion plan", cause: err}
 	}
 	for i, c := range list {
@@ -233,7 +234,11 @@ func (admin *RetentionAdmin) ConfirmDeletion(ctx context.Context, digest [32]byt
 	if tag.RowsAffected() != 1 {
 		return ErrRetentionDeletionConflict
 	}
-	if _, err := admin.appendDeletionAudit(ctx, tx, digest, plan.tenant, retentionDeletionConfirmAction, confirmer, reason); err != nil {
+	record, err := admin.buildDeletionAudit(ctx, digest, plan.tenant, retentionDeletionConfirmAction, confirmer, reason)
+	if err != nil {
+		return err
+	}
+	if err := appendDeletionAudit(ctx, tx, record); err != nil {
 		return err
 	}
 	if err := tx.Commit(ctx); err != nil {
@@ -310,15 +315,20 @@ func (admin *RetentionAdmin) DeleteRecords(ctx context.Context, digest [32]byte,
 	if err := admin.pruneStoredCandidates(ctx, tx, digest, plan, &batch); err != nil {
 		return zero, err
 	}
-	auditID, err := admin.appendDeletionAudit(ctx, tx, digest, plan.tenant, retentionDeletionDeleteAction, executor, "completed")
+	// The receipt goes first: the restricted append only accepts a
+	// delete_records event for a receipt this transaction wrote.
+	record, err := admin.buildDeletionAudit(ctx, digest, plan.tenant, retentionDeletionDeleteAction, executor, "completed")
 	if err != nil {
 		return zero, err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO audit.retention_deletion_receipts
  (plan_digest, batch_start, batch_end, executor, deleted, held, changed, policy_version, hold_checkpoint, evaluated_at, audit_record_id)
- VALUES ($1, $2, $3, $4, $5, $6, $7, $8::numeric, $9, $10, $11)`,
-		digest[:], from, to, executor, batch.Deleted, batch.Held, batch.Changed, strconv.FormatUint(policy.Version, 10), checkpoint, now, auditID); err != nil {
+ VALUES ($1, $2, $3, $4, $5, $6, $7, $8::numeric, $9, now(), $10)`,
+		digest[:], from, to, executor, batch.Deleted, batch.Held, batch.Changed, strconv.FormatUint(policy.Version, 10), checkpoint, record.record.ID()); err != nil {
 		return zero, &databaseError{operation: "insert retention deletion receipt", cause: err}
+	}
+	if err := appendDeletionAudit(ctx, tx, record); err != nil {
+		return zero, err
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return zero, audit.NewAppendError(audit.AppendUnknown, &databaseError{operation: "commit retention deletion", cause: err})
@@ -394,13 +404,12 @@ const appendRetentionDeletionRecordSQL = `
 			$9::text, $10::smallint, NULLIF($11::text, ''), $12::bytea, $13::bytea
 		)`
 
-// appendDeletionAudit stages one protected audit record for a confirmation or
-// deletion batch inside the caller's transaction, through the restricted
-// append function the retention role may call.
-func (admin *RetentionAdmin) appendDeletionAudit(ctx context.Context, tx pgx.Tx, digest [32]byte, tenant, action, actor, reason string) (string, error) {
+// buildDeletionAudit builds and validates one protected audit record for a
+// confirmation or deletion batch without writing it.
+func (admin *RetentionAdmin) buildDeletionAudit(ctx context.Context, digest [32]byte, tenant, action, actor, reason string) (preparedRecord, error) {
 	builder, err := audit.NewBuilder(audit.BuilderConfig{Limits: admin.limits})
 	if err != nil {
-		return "", err
+		return preparedRecord{}, err
 	}
 	record, err := builder.Build(audit.RecordInput{
 		OccurredAt: time.Now().UTC(), Action: action, Outcome: audit.OutcomeSucceeded, ReasonCode: reason,
@@ -408,30 +417,37 @@ func (admin *RetentionAdmin) appendDeletionAudit(ctx context.Context, tx pgx.Tx,
 		Context: audit.ContextInput{TenantID: tenant}, Changes: audit.ChangeSetInput{Redacted: true},
 	})
 	if err != nil {
-		return "", err
+		return preparedRecord{}, err
 	}
 	redactor, err := audit.NewRedactor(audit.RedactionRules{})
 	if err != nil {
-		return "", err
+		return preparedRecord{}, err
 	}
 	if record, err = redactor.Redact(ctx, record); err != nil {
-		return "", err
+		return preparedRecord{}, err
 	}
 	prepared, err := admin.store.prepare([]audit.Record{record})
 	if err != nil {
-		return "", err
+		return preparedRecord{}, err
 	}
-	p := prepared[0]
+	return prepared[0], nil
+}
+
+// appendDeletionAudit stages a built deletion audit record inside the
+// caller's transaction through the restricted append function, which accepts
+// it only for evidence this transaction wrote.
+func appendDeletionAudit(ctx context.Context, tx pgx.Tx, p preparedRecord) error {
+	record := p.record
 	var status int16
 	if err := tx.QueryRow(ctx, appendRetentionDeletionRecordSQL,
 		record.ID(), record.OccurredAt(), record.RecordedAt(), record.Context().TenantID(),
 		record.Actor().Kind(), record.Actor().ID(), record.Subject().Type(), record.Subject().ID(),
 		record.Action(), record.Outcome(), record.Context().CorrelationID(), p.canonical, p.digest,
 	).Scan(&status); err != nil {
-		return "", &databaseError{operation: "append retention deletion audit", cause: err}
+		return &databaseError{operation: "append retention deletion audit", cause: err}
 	}
 	if status != 1 {
-		return "", &databaseError{operation: "append retention deletion audit status", cause: audit.ErrInvalidArgument}
+		return &databaseError{operation: "append retention deletion audit status", cause: audit.ErrInvalidArgument}
 	}
-	return record.ID(), nil
+	return nil
 }

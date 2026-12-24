@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"sync"
 	"testing"
@@ -320,5 +321,64 @@ func TestRetentionDeletionRunsAsTheRetentionRole(t *testing.T) {
 	}
 	if batch, err := admin.DeleteRecords(ctx, plan.Digest, "operator-a", 10); err != nil || batch.Deleted != 1 || !batch.Complete {
 		t.Fatalf("retention-role delete = %#v, %v", batch, err)
+	}
+}
+
+func TestRetentionDeletionEvidenceIsServerBound(t *testing.T) {
+	ctx, pool := retentionPolicyTestDatabase(t)
+	g := newLegalHoldTestGraph(t, ctx, pool)
+	record, digest := g.appendHoldTestRecord(t, ctx, "identity.user.update")
+	plan, err := g.admin.PlanDeletion(ctx, "operator-a", deletionTestRequest(t, tenantA(t)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var planned time.Time
+	if err := pool.QueryRow(ctx, `SELECT planned_at FROM audit.retention_deletion_plans WHERE plan_digest = $1`, plan.Digest[:]).Scan(&planned); err != nil || !planned.Equal(plan.PlannedAt) {
+		t.Fatalf("stored planned_at %v differs from the plan's %v: %v", planned, plan.PlannedAt, err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO audit.retention_deletion_confirmations (plan_digest, confirmer, reason, expires_at) VALUES ($1, 'operator-a', 'litigation', now() + interval '1 hour')`, plan.Digest[:]); err == nil {
+		t.Fatal("a direct self-confirmation was stored")
+	}
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stored, txNow time.Time
+	err = tx.QueryRow(ctx, `INSERT INTO audit.retention_deletion_confirmations (plan_digest, confirmer, reason, confirmed_at, expires_at)
+ VALUES ($1, 'operator-b', 'litigation', now() + interval '1 day', now() + interval '2 days') RETURNING confirmed_at, now()`, plan.Digest[:]).Scan(&stored, &txNow)
+	_ = tx.Rollback(ctx)
+	if err != nil || !stored.Equal(txNow) {
+		t.Fatalf("a supplied confirmed_at was kept: stored %v, now %v, %v", stored, txNow, err)
+	}
+	// The restricted append refuses events without matching evidence from
+	// this transaction, and any non-human actor.
+	hexDigest := hex.EncodeToString(plan.Digest[:])
+	for name, call := range map[string]string{
+		"confirm without a confirmation": `SELECT audit.append_retention_deletion_record('r1', now(), now(), 'tenant-a', 1::smallint, 'operator-b', 'audit_retention_deletion', $1, 'identity.audit_retention.confirm_deletion', 1::smallint, '', '\x00'::bytea, '\x00'::bytea)`,
+		"delete without a receipt":       `SELECT audit.append_retention_deletion_record('r2', now(), now(), 'tenant-a', 1::smallint, 'operator-a', 'audit_retention_deletion', $1, 'identity.audit_retention.delete_records', 1::smallint, '', '\x00'::bytea, '\x00'::bytea)`,
+		"service actor":                  `SELECT audit.append_retention_deletion_record('r3', now(), now(), 'tenant-a', 2::smallint, 'operator-b', 'audit_retention_deletion', $1, 'identity.audit_retention.confirm_deletion', 1::smallint, '', '\x00'::bytea, '\x00'::bytea)`,
+	} {
+		var status int16
+		if err := pool.QueryRow(ctx, call, hexDigest).Scan(&status); err == nil {
+			t.Fatalf("%s was appended", name)
+		}
+	}
+	// A stored candidate recorded at or after the plan's cutoff is refused.
+	forged := [32]byte{7}
+	if _, err := pool.Exec(ctx, `INSERT INTO audit.retention_deletion_plans (plan_digest, planner, tenant_id, recorded_before, candidate_limit, candidate_count, policy_version, hold_checkpoint)
+ SELECT $1, 'operator-a', 'tenant-a', recorded_at, 10, 1, 1, 0 FROM audit.records WHERE record_id = $2`, forged[:], record.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `INSERT INTO audit.retention_deletion_candidates VALUES ($1, 0, $2, $3)`, forged[:], record.ID(), digest); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.admin.ConfirmDeletion(ctx, forged, "operator-b", "retention_alignment", hour()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.admin.DeleteRecords(ctx, forged, "operator-a", 10); !errors.Is(err, audit.ErrIntegrityInvalid) {
+		t.Fatalf("delete of a candidate past the cutoff = %v", err)
+	}
+	if n := g.recordCount(t, ctx); n != 1 {
+		t.Fatalf("the candidate past the cutoff was deleted: %d remain", n)
 	}
 }

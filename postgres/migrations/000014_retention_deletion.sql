@@ -40,11 +40,27 @@ CREATE TABLE audit.retention_deletion_confirmations (
         CHECK (expires_at > confirmed_at AND expires_at <= confirmed_at + interval '7 days')
 );
 
+-- The database sets every evidence timestamp; a supplied value is ignored.
+CREATE FUNCTION audit.set_retention_deletion_plan_time() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog, audit, pg_temp
+AS $$
+BEGIN
+    NEW.planned_at := now();
+    RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER retention_deletion_plans_server_time
+    BEFORE INSERT ON audit.retention_deletion_plans
+    FOR EACH ROW EXECUTE FUNCTION audit.set_retention_deletion_plan_time();
+
 CREATE FUNCTION audit.reject_self_confirmed_retention_deletion() RETURNS trigger
 LANGUAGE plpgsql
 SET search_path = pg_catalog, audit, pg_temp
 AS $$
 BEGIN
+    NEW.confirmed_at := now();
     IF EXISTS (SELECT 1 FROM audit.retention_deletion_plans
                WHERE plan_digest = NEW.plan_digest AND planner = NEW.confirmer) THEN
         RAISE EXCEPTION 'a retention deletion plan cannot be confirmed by its planner'
@@ -116,11 +132,24 @@ SECURITY DEFINER
 SET search_path = pg_catalog, audit, pg_temp
 AS $$
 BEGIN
-    IF supplied_action NOT IN ('identity.audit_retention.confirm_deletion', 'identity.audit_retention.delete_records')
-       OR supplied_subject_type IS DISTINCT FROM 'audit_retention_deletion'
+    -- Each event must describe evidence this transaction just wrote: the
+    -- confirmation by this human actor, or the batch receipt naming this
+    -- record and its executor.
+    IF supplied_subject_type IS DISTINCT FROM 'audit_retention_deletion'
+       OR supplied_actor_kind IS DISTINCT FROM 1
        OR NOT EXISTS (SELECT 1 FROM audit.retention_deletion_plans
                       WHERE encode(plan_digest, 'hex') = supplied_subject_id
-                        AND tenant_id = supplied_tenant_id) THEN
+                        AND tenant_id = supplied_tenant_id)
+       OR supplied_action = 'identity.audit_retention.confirm_deletion' AND NOT EXISTS (
+              SELECT 1 FROM audit.retention_deletion_confirmations
+              WHERE encode(plan_digest, 'hex') = supplied_subject_id
+                AND confirmer = supplied_actor_id AND confirmed_at = now())
+       OR supplied_action = 'identity.audit_retention.delete_records' AND NOT EXISTS (
+              SELECT 1 FROM audit.retention_deletion_receipts
+              WHERE encode(plan_digest, 'hex') = supplied_subject_id
+                AND audit_record_id = supplied_record_id AND executor = supplied_actor_id
+                AND evaluated_at = now())
+       OR supplied_action NOT IN ('identity.audit_retention.confirm_deletion', 'identity.audit_retention.delete_records') THEN
         RAISE EXCEPTION 'not a retention deletion audit record' USING ERRCODE = '42501';
     END IF;
     RETURN audit.append_record(supplied_record_id, supplied_occurred_at, supplied_recorded_at,
@@ -135,6 +164,7 @@ REVOKE ALL ON FUNCTION audit.append_retention_deletion_record(
     smallint, text, bytea, bytea
 ) FROM PUBLIC;
 REVOKE ALL ON FUNCTION audit.reject_self_confirmed_retention_deletion() FROM PUBLIC;
+REVOKE ALL ON FUNCTION audit.set_retention_deletion_plan_time() FROM PUBLIC;
 
 -- +migrations Down
 DO $$ BEGIN
