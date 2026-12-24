@@ -370,8 +370,10 @@ policy-update contributor. Its guard is required. It keeps the policy update and
 update and release, each with one protected audit. The guard rechecks fresh
 privacy-administrator authority before the insert and again before commit.
 Update and release are fenced by the expected version, and a released hold
-cannot change again. For repeatable release, derive one command ID per hold
-and version so the coordinator replays the original receipt.
+cannot change again. For repeatable release, derive one command ID per hold,
+version, administrator and session: that session's repeat replays the
+original receipt, while a refused attempt still leaves the version
+releasable by another session or administrator.
 
 ### Offline retention deletion
 
