@@ -370,8 +370,32 @@ policy-update contributor. Its guard is required. It keeps the policy update and
 update and release, each with one protected audit. The guard rechecks fresh
 privacy-administrator authority before the insert and again before commit.
 Update and release are fenced by the expected version, and a released hold
-cannot change again. For repeatable release, derive one command ID per hold
-and version so the coordinator replays the original receipt.
+cannot change again. For repeatable release, derive one command ID per hold,
+version, administrator and session: that session's repeat replays the
+original receipt, while a refused attempt still leaves the version
+releasable by another session or administrator.
+
+### Offline retention deletion
+
+Migration 14 adds an offline plan, confirm and delete path for retention, for
+one exact tenant at a time. `PlanDeletion` freezes a bounded request's
+candidates, the active policy version and the tenant's legal-hold checkpoint
+under one repeatable snapshot, and stores the plan and its candidates under a
+digest. `ConfirmDeletion` records the plan's single confirmation by a
+principal other than its planner, valid for at most seven days after the
+database time. `DeleteRecords` runs the next batch of up to 100 stored
+candidates. It refuses with `ErrRetentionDeletionConflict` when the policy
+version or hold checkpoint moved since planning, refuses a candidate outside
+the plan's tenant or cutoff, still skips any held or changed record, and
+writes an append-only receipt recording the checkpoint it saw. Each
+confirmation and batch writes a protected audit record through
+`audit.append_retention_deletion_record`, which appends only those two
+actions about an existing plan.
+
+The planner, confirmer and executor names must come from the authenticated
+caller; this package records them but does not authenticate them. Apply
+migration 14 and `RetentionDeletionPrivilegeSQL(roles)` before use. It does
+not grant the retention role `append_record`.
 
 ## Security, performance, and operational boundaries
 

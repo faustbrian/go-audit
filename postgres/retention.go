@@ -21,6 +21,7 @@ import (
 type RetentionAdmin struct {
 	pool   database
 	limits audit.Limits
+	store  *Store
 }
 
 var _ audit.RetentionStore = (*RetentionAdmin)(nil)
@@ -33,7 +34,7 @@ func NewRetentionAdmin(pool *pgxpool.Pool, config Config) (*RetentionAdmin, erro
 	if err != nil {
 		return nil, err
 	}
-	return &RetentionAdmin{pool: store.pool, limits: store.limits}, nil
+	return &RetentionAdmin{pool: store.pool, limits: store.limits, store: store}, nil
 }
 
 // AppendRetentionEvent atomically appends one idempotent hold or release event.
@@ -102,6 +103,15 @@ func (admin *RetentionAdmin) PlanRetention(ctx context.Context, request audit.Re
 	if err := ctx.Err(); err != nil {
 		return audit.RetentionPlan{}, err
 	}
+	return planRetention(ctx, admin.pool, admin.limits, request)
+}
+
+// retentionQuerier is the read surface shared by the pool and a transaction.
+type retentionQuerier interface {
+	Query(context.Context, string, ...any) (pgx.Rows, error)
+}
+
+func planRetention(ctx context.Context, q retentionQuerier, limits audit.Limits, request audit.RetentionRequest) (audit.RetentionPlan, error) {
 	statement := strings.Builder{}
 	statement.WriteString(`SELECT candidate.canonical_record, candidate.canonical_sha256
 		FROM audit.records AS candidate WHERE candidate.recorded_at < $1`)
@@ -124,7 +134,7 @@ func (admin *RetentionAdmin) PlanRetention(ctx context.Context, request audit.Re
 	ORDER BY candidate.recorded_at, candidate.record_id LIMIT $`)
 	args = append(args, request.Limit())
 	statement.WriteString(strconv.Itoa(len(args)))
-	rows, err := admin.pool.Query(ctx, statement.String(), args...)
+	rows, err := q.Query(ctx, statement.String(), args...)
 	if err != nil {
 		return audit.RetentionPlan{}, &databaseError{operation: "plan retention", cause: err}
 	}
@@ -135,7 +145,7 @@ func (admin *RetentionAdmin) PlanRetention(ctx context.Context, request audit.Re
 		if err := rows.Scan(&canonical, &digest); err != nil {
 			return audit.RetentionPlan{}, &databaseError{operation: "scan retention plan", cause: err}
 		}
-		record, err := parsePersistedRecord(ctx, canonical, admin.limits)
+		record, err := parsePersistedRecord(ctx, canonical, limits)
 		if err != nil {
 			return audit.RetentionPlan{}, err
 		}

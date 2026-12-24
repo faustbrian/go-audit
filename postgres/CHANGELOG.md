@@ -10,6 +10,13 @@
 
 ### Added
 
+- Add offline retention deletion for one exact tenant. Migration 14 stores
+  plans and their candidates, single-use distinct-principal confirmations and
+  append-only batch receipts. `DeleteRecords` reads candidates only from
+  storage and refuses a batch after the policy version or legal-hold
+  checkpoint moves. The retention role appends only its two deletion audit
+  actions, through a dedicated function.
+
 - Add audit legal holds. Migration 13 adds immutable hold revisions scoped to
   listed records or a recording window, and retention planning and pruning
   skip records under an active, unexpired hold. `LegalHoldContributor` extends

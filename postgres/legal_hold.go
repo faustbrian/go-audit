@@ -67,7 +67,8 @@ type LegalHoldChange struct {
 // The released revision keeps the last scope for evidence and protects
 // nothing. A release of an already released or newer version conflicts; a
 // composing workflow that needs repeat semantics derives one command identity
-// per hold and version so the coordinator replays the original receipt.
+// per hold, version, administrator and session, so that session's repeat
+// replays the original receipt and a refused attempt binds no other session.
 type LegalHoldRelease struct {
 	// ExpectedVersion is the active version to release.
 	ExpectedVersion uint64
