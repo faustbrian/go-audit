@@ -2,6 +2,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- `IdentityContributor.ApplyOrganizationDeletionAcknowledgement` is the
+  audit consumer of an organization deletion. Inside the organization
+  owner's closure Work, run by its reconciler service account, it recomputes
+  the admission command's audit binding digest from the kept admission
+  binding and requires the retained record (slot zero, policy one). It then
+  seals audit's signed acknowledgement and keeps it in the new immutable
+  `audit.organization_deletion_acknowledgements` table (migration 000015).
+  A retry of the same cascade generation returns the kept acknowledgement.
+
 ### Fixed
 
 - Retention now follows the retention policy, both online
