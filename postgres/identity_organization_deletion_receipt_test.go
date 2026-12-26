@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ func organizationDeletionTestScope(t *testing.T) OrganizationDeletionAcknowledge
 	op := organizationDeleteOperation
 	admission := identity.CommandBinding{CommandID: command, TenantID: "tenant", ActorID: "owner", ActorKind: authorization.SubjectUser, UserID: "owner", RecordID: "org",
 		OperationID: op.OperationID, SchemaID: op.SchemaID, SchemaVersion: op.SchemaVersion, PolicyID: "organization", PolicyVersion: 1, CorrelationID: "delete"}
-	return OrganizationDeletionAcknowledgementScope{OrganizationID: "org", CascadeID: cascade, Generation: 1, EventID: "event", ContractVersion: 1, Admission: admission}
+	return OrganizationDeletionAcknowledgementScope{OrganizationID: "org", CascadeID: cascade, Generation: 1, EventID: strings.Repeat("ab", 32), ContractVersion: 1, Admission: admission}
 }
 
 // The recomputed digest equals the one the organization owner planned for
@@ -55,8 +56,12 @@ func TestOrganizationDeletionAdmissionDigestMatchesTheOwnersPlan(t *testing.T) {
 	for name, mutate := range map[string]func(*OrganizationDeletionAcknowledgementScope){
 		"other tenant":       func(s *OrganizationDeletionAcknowledgementScope) { s.Admission.TenantID = "other" },
 		"other organization": func(s *OrganizationDeletionAcknowledgementScope) { s.Admission.RecordID = "other" },
-		"service admission":  func(s *OrganizationDeletionAcknowledgementScope) { s.Admission.ActorKind = authorization.SubjectServiceAccount },
-		"other operation":    func(s *OrganizationDeletionAcknowledgementScope) { s.Admission.OperationID = "identity.organization.archive" },
+		"service admission": func(s *OrganizationDeletionAcknowledgementScope) {
+			s.Admission.ActorKind = authorization.SubjectServiceAccount
+		},
+		"other operation": func(s *OrganizationDeletionAcknowledgementScope) {
+			s.Admission.OperationID = "identity.organization.archive"
+		},
 	} {
 		changed := organizationDeletionTestScope(t)
 		mutate(&changed)

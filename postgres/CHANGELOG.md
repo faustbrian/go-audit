@@ -12,6 +12,8 @@
   seals audit's signed acknowledgement and keeps it in the new immutable
   `audit.organization_deletion_acknowledgements` table (migration 000015).
   A retry of the same cascade generation returns the kept acknowledgement.
+  `OrganizationDeletionAcknowledgementPrivilegeSQL` returns the receipt
+  table grant for the role the closure Work runs as.
 
 ### Fixed
 

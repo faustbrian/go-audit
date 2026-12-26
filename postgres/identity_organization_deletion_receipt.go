@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"math"
 	"strconv"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/faustbrian/go-authorization/v3"
 	identity "github.com/faustbrian/go-identity"
 	kernel "github.com/faustbrian/go-identity/postgres"
+	"github.com/jackc/pgx/v5"
 )
 
 // The organization owner's deletion operations, named here so an installed
@@ -116,6 +118,45 @@ func (c *IdentityContributor) ApplyOrganizationDeletionAcknowledgement(ctx conte
 	if err != nil || !ok || spec.Binding != b || spec.Operation != f.Operation || !scope.matchesWork(b, f, t) {
 		return zero, identity.ForbiddenError{}
 	}
+	return applyOrganizationDeletionAcknowledgement(ctx, organizationDeletionStatements{
+		query: func(ctx context.Context, sql string, args ...any) (organizationDeletionRows, error) {
+			rows, err := w.Query(ctx, sql, args...)
+			if err != nil {
+				return nil, err
+			}
+			return rows, nil
+		},
+		status: func(ctx context.Context, sql string, args ...any) (int16, error) {
+			return identityAuditStatus(w.Query(ctx, sql, args...))
+		},
+		exec: w.Exec,
+		now:  w.DatabaseTime,
+	}, b.TenantID, b.CommandID, scope, version, keys)
+}
+
+// organizationDeletionRows is the row cursor a Work and a test transaction
+// both return.
+type organizationDeletionRows interface {
+	Next() bool
+	Scan(...any) error
+	Err() error
+	Close()
+}
+
+// organizationDeletionStatements is the private SQL seam that lets database
+// tests run the owned receipt algorithm without manufacturing Work authority.
+// Production supplies only the Work-backed statements above.
+type organizationDeletionStatements struct {
+	query  func(context.Context, string, ...any) (organizationDeletionRows, error)
+	status func(context.Context, string, ...any) (int16, error)
+	exec   func(context.Context, string, ...any) (int64, error)
+	now    func(context.Context) (time.Time, error)
+}
+
+func applyOrganizationDeletionAcknowledgement(ctx context.Context, st organizationDeletionStatements, tenant identity.TenantID, closure identity.CommandID,
+	scope OrganizationDeletionAcknowledgementScope, version uint32, keys map[uint32]identity.LifecycleAcknowledgementEvidenceKey,
+) (identity.LifecycleAcknowledgementV1, error) {
+	var zero identity.LifecycleAcknowledgementV1
 	raw, err := scope.cascadeBytes()
 	if err != nil {
 		return zero, err
@@ -124,22 +165,22 @@ func (c *IdentityContributor) ApplyOrganizationDeletionAcknowledgement(ctx conte
 	if err != nil {
 		return zero, err
 	}
-	current, err := providerDeletionCommandBytes(b.CommandID)
+	current, err := providerDeletionCommandBytes(closure)
 	if err != nil || bytes.Equal(original, current) {
 		return zero, identity.ForbiddenError{}
 	}
-	digest, err := scope.admissionDigest(b.TenantID)
+	digest, err := scope.admissionDigest(tenant)
 	if err != nil {
 		return zero, err
 	}
-	status, err := identityAuditStatus(w.Query(ctx, identityRecoverySQL, string(b.TenantID), original, int32(0), "1", digest[:]))
+	status, err := st.status(ctx, identityRecoverySQL, string(tenant), original, int32(0), "1", digest[:])
 	if err != nil {
 		return zero, err
 	}
 	if status != 1 {
 		return zero, identity.UnavailableError{}
 	}
-	stored, err := readOrganizationDeletionAcknowledgement(ctx, w, b.TenantID, scope, raw)
+	stored, err := readOrganizationDeletionAcknowledgement(ctx, st, tenant, scope, raw)
 	if err == nil {
 		return stored.verify(scope, original, digest, keys)
 	}
@@ -150,7 +191,7 @@ func (c *IdentityContributor) ApplyOrganizationDeletionAcknowledgement(ctx conte
 	if !ok || version == 0 {
 		return zero, identity.UnavailableError{}
 	}
-	now, err := w.DatabaseTime(ctx)
+	now, err := st.now(ctx)
 	if err != nil {
 		return zero, err
 	}
@@ -164,10 +205,10 @@ func (c *IdentityContributor) ApplyOrganizationDeletionAcknowledgement(ctx conte
 	if err != nil {
 		return zero, identity.UnavailableError{}
 	}
-	n, err := w.Exec(ctx, `INSERT INTO audit.organization_deletion_acknowledgements
+	n, err := st.exec(ctx, `INSERT INTO audit.organization_deletion_acknowledgements
  (tenant_id,organization_id,cascade_id,generation,command_id,original_command_id,binding_digest,occurred_at,key_version,acknowledgement)
  VALUES($1,$2,$3,$4::numeric,$5,$6,$7,$8,$9,$10) ON CONFLICT (tenant_id,cascade_id,generation) DO NOTHING`,
-		string(b.TenantID), scope.OrganizationID, raw, strconv.FormatUint(scope.Generation, 10), current, original, digest[:], now, int64(version), wire)
+		string(tenant), scope.OrganizationID, raw, strconv.FormatUint(scope.Generation, 10), current, original, digest[:], now, int64(version), wire)
 	if err != nil {
 		return zero, err
 	}
@@ -185,9 +226,9 @@ type storedOrganizationDeletionAcknowledgement struct {
 	occurred               time.Time
 }
 
-func readOrganizationDeletionAcknowledgement(ctx context.Context, w kernel.Work, tenant identity.TenantID, scope OrganizationDeletionAcknowledgementScope, raw []byte) (storedOrganizationDeletionAcknowledgement, error) {
+func readOrganizationDeletionAcknowledgement(ctx context.Context, st organizationDeletionStatements, tenant identity.TenantID, scope OrganizationDeletionAcknowledgementScope, raw []byte) (storedOrganizationDeletionAcknowledgement, error) {
 	var stored storedOrganizationDeletionAcknowledgement
-	rows, err := w.Query(ctx, `SELECT original_command_id,binding_digest,acknowledgement,occurred_at,key_version FROM audit.organization_deletion_acknowledgements
+	rows, err := st.query(ctx, `SELECT original_command_id,binding_digest,acknowledgement,occurred_at,key_version FROM audit.organization_deletion_acknowledgements
  WHERE tenant_id=$1 AND organization_id=$2 AND cascade_id=$3 AND generation=$4::numeric`, string(tenant), scope.OrganizationID, raw, strconv.FormatUint(scope.Generation, 10))
 	if err != nil {
 		return stored, err
@@ -233,4 +274,18 @@ func (s storedOrganizationDeletionAcknowledgement) verify(scope OrganizationDele
 		return zero, identity.UnavailableError{}
 	}
 	return ack, nil
+}
+
+// OrganizationDeletionAcknowledgementPrivilegeSQL grants the role the
+// organization owner's closure Work runs as the receipt table rights the
+// audit consumer needs: INSERT and SELECT on
+// audit.organization_deletion_acknowledgements. Apply it after migration 15
+// and PrivilegeSQL, whose identity_record_status grant the role also needs.
+// As for the SSO receipt, PrivilegeSQL leaves these rights out of generic
+// writers, readers and retention roles. SQL is only returned, never executed.
+func OrganizationDeletionAcknowledgementPrivilegeSQL(role string) (string, error) {
+	if err := validateDeploymentRoles(role); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("GRANT INSERT, SELECT ON audit.organization_deletion_acknowledgements TO %s;\n", pgx.Identifier{role}.Sanitize()), nil
 }
