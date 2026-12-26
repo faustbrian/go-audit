@@ -5,6 +5,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -198,6 +199,33 @@ func TestRecordFreeTextIsStoredBesideItsRecordAndErasedOutsideHolds(t *testing.T
 	}
 	if out := erase(10); out != (FreeTextErasure{Held: 2}) {
 		t.Fatalf("repeat erasure = %#v", out)
+	}
+	// Many held texts and a batch of one: nothing is erased, every held text
+	// is counted, and no per-record lock is taken for a held record.
+	for i := range 5 {
+		heldMany := freeTextRecord(t, ctx, "free-text:v1")
+		writeFreeText(t, ctx, pool, heldMany, "user-3", fmt.Sprintf("held text %d", i))
+		event, err := audit.NewRetentionEvent(audit.RetentionEventInput{ID: fmt.Sprintf("free-text-many-%d", i), RecordID: heldMany.ID(), ReasonCode: "legal_case",
+			Kind: audit.RetentionHold, OccurredAt: time.Now().UTC()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := g.admin.AppendRetentionEvent(ctx, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bounded, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.ReadCommitted})
+	if err != nil {
+		t.Fatal(err)
+	}
+	many, err := EraseSubjectFreeText(ctx, bounded, "tenant-a", "user-3", 1)
+	var locks int
+	if lockErr := bounded.QueryRow(ctx, `SELECT count(*) FROM pg_locks WHERE locktype='advisory' AND pid=pg_backend_pid()`).Scan(&locks); lockErr != nil {
+		t.Fatal(lockErr)
+	}
+	_ = bounded.Rollback(ctx)
+	if err != nil || many != (FreeTextErasure{Held: 5}) || locks > 1 {
+		t.Fatalf("held erasure = %#v with %d advisory locks, %v", many, locks, err)
 	}
 	// Erasure outside READ COMMITTED is refused.
 	serial, err := pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead})

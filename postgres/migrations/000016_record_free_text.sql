@@ -84,10 +84,10 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, audit, pg_tem
 $held$;
 
 -- Erases at most batch_limit (1..1000) texts about one subject in one tenant.
--- Each candidate is locked with prune_record's per-record lock in its own
--- statement, and only a later statement decides whether it is held, so a
--- concurrent hold or retention event either commits first and keeps the text
--- or waits. It reports what it erased, how many held texts remain and whether
+-- A candidate that looks unheld is locked with prune_record's per-record lock
+-- in its own statement, and only a later statement decides whether it is
+-- held, so a concurrent hold or retention event either commits first and
+-- keeps the text or waits. Held candidates are skipped unlocked. It reports what it erased, how many held texts remain and whether
 -- more unheld texts remain, by the same held predicate.
 CREATE FUNCTION audit.erase_record_free_text(
     supplied_tenant_id text,
@@ -121,6 +121,10 @@ BEGIN
          ORDER BY f.record_id, f.attribute_key
     LOOP
         EXIT WHEN erased >= batch_limit;
+        -- Skip a held record without locking it, so a tenant-wide hold cannot
+        -- make one call take a lock per held text; only records that look
+        -- unheld are locked and checked again.
+        CONTINUE WHEN audit.record_free_text_held(candidate.record_id);
         PERFORM pg_advisory_xact_lock(hashtextextended(candidate.record_id, 0));
         IF NOT audit.record_free_text_held(candidate.record_id) THEN
             UPDATE audit.record_free_text SET free_text = NULL, erased_at = now()
