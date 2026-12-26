@@ -109,6 +109,19 @@ uniformly not found. Authorization and decryption remain the caller's duty.
 `PruneExpiredInvestigationIntents` is a retention-only, indexed skip-locked
 batch of 1..128 expired descriptors, not a scheduler or an audit-record prune.
 
+
+### Organization deletion audit acknowledgement
+
+Apply migration 15 before composing the organization deletion audit
+consumer. It adds only a new immutable receipt table and guard; existing
+records and roles are unchanged and no backfill is required. The consumer
+runs inside the organization owner's closure Work, so the role that Work
+connects as needs `INSERT, SELECT ON audit.organization_deletion_acknowledgements`
+beside its `identity_record_status` execution grant from `PrivilegeSQL`.
+`OrganizationDeletionAcknowledgementPrivilegeSQL(role)` returns exactly that
+grant; `PrivilegeSQL` deliberately leaves it out of generic writers, readers
+and retention roles. Without it every organization deletion stays open.
+
 ### Sealed export results (unreleased)
 
 Apply migration 12 and provision `AuditExportArtifactPrivilegeSQL` for the
