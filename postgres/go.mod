@@ -6,8 +6,8 @@ require (
 	github.com/faustbrian/go-audit v1.0.0
 	github.com/faustbrian/go-authorization/v3 v3.1.0
 	github.com/faustbrian/go-clock v1.2.1
-	github.com/faustbrian/go-identity v0.0.0-20261224072534-7c6c197c3f5f
-	github.com/faustbrian/go-identity/postgres v0.0.0-20261224072534-7c6c197c3f5f
+	github.com/faustbrian/go-identity v0.0.0-20261226013654-52eec268a9fd
+	github.com/faustbrian/go-identity/postgres v0.0.0-20261226050922-52cad5c2afe4
 	github.com/faustbrian/go-postgres v1.1.1-0.20260912090843-61261695bcc7
 	github.com/jackc/pgx/v5 v5.13.0
 	go.uber.org/goleak v1.3.0

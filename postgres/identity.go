@@ -69,6 +69,7 @@ func (c *IdentityContributor) PersistAudits(ctx context.Context, w identitypostg
 }
 
 const identityAppendSQL = `SELECT audit.append_identity_record($1::text,$2::bytea,$3::integer,$4::numeric,$5::bytea,$6::bytea)`
+const identityFreeTextSQL = `SELECT audit.append_record_free_text($1::text,$2::text,$3::text,$4::text)`
 const identityRecoverySQL = `SELECT audit.identity_record_status($1::text,$2::bytea,$3::integer,$4::numeric,$5::bytea)`
 
 // RecoverParticipant inspects retained command bindings through the sole
@@ -234,9 +235,24 @@ func (c *IdentityContributor) persist(ctx context.Context, execute identityAudit
 		if status != 1 && status != 2 {
 			return audit.NewAppendError(audit.AppendRejected, audit.ErrDuplicateConflict)
 		}
+		// An exact replay (status 2) already stored its free text with the
+		// original record; only a fresh record writes it, in this transaction.
+		if status != 1 {
+			continue
+		}
+		for _, free := range e.FreeText {
+			written, err := execute(ctx, identityFreeTextSQL, e.Record.ID(), free.Key, string(free.SubjectID), free.Text)
+			if err != nil || written != 1 {
+				return audit.NewAppendError(audit.AppendRejected, &databaseError{operation: "identity free text", cause: err})
+			}
+		}
 	}
 	return nil
 }
 
-var _ identitypostgres.AuditContributor = (*IdentityContributor)(nil)
+// PersistsAuditFreeText declares that PersistAudits stores every staged free
+// text beside its record (migration 000016).
+func (*IdentityContributor) PersistsAuditFreeText() {}
+
+var _ identitypostgres.AuditFreeTextContributor = (*IdentityContributor)(nil)
 var _ identitypostgres.RecoveryContributor = (*IdentityContributor)(nil)
