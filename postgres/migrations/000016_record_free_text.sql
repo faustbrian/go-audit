@@ -172,3 +172,9 @@ REVOKE ALL ON FUNCTION audit.require_record_free_text() FROM PUBLIC;
 REVOKE ALL ON FUNCTION audit.append_record_free_text(text, text, text, text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION audit.erase_record_free_text(text, text, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION audit.record_free_text_held(text) FROM PUBLIC;
+
+-- +migrations Down
+DO $$ BEGIN
+    RAISE EXCEPTION 'audit free text requires roll-forward recovery'
+        USING ERRCODE='55000';
+END $$;
