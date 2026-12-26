@@ -4,6 +4,15 @@
 
 ### Added
 
+- Migration 000016 adds `audit.record_free_text`, the erasable side store for
+  free text that identity writers keep out of digest-bound records. A record
+  holds `free-text:v1` for the attribute instead. `IdentityContributor` now
+  implements the kernel `AuditFreeTextContributor` and writes each staged
+  free text with its fresh record; an exact replay keeps the original text.
+  `EraseSubjectFreeText` erases a subject's texts in batches, skipping
+  records under an active legal hold, and pruning a record removes its text.
+  `FreeTextPrivilegeSQL` grants the Writer the append and a separate eraser
+  role the erasure.
 - `IdentityContributor.ApplyOrganizationDeletionAcknowledgement` is the
   audit consumer of an organization deletion. Inside the organization
   owner's closure Work, run by its reconciler service account, it recomputes

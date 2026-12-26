@@ -169,3 +169,19 @@ GRANT SELECT, INSERT ON audit.retention_deletion_plans, audit.retention_deletion
     audit.retention_deletion_confirmations, audit.retention_deletion_receipts TO %[1]s;
 `, retention), nil
 }
+
+// FreeTextPrivilegeSQL grants migration 000016's free-text side store after
+// PrivilegeSQL: the Writer appends the text of the records it writes, and a
+// separate eraser role, used only by the user anonymization consumer, erases
+// a subject's texts. Neither may read, change or delete rows directly.
+func FreeTextPrivilegeSQL(roles RoleNames, eraser string) (string, error) {
+	if err := validateDeploymentRoles(roles.Writer, roles.Reader, roles.Retention, eraser); err != nil {
+		return "", err
+	}
+	writer := pgx.Identifier{roles.Writer}.Sanitize()
+	erasing := pgx.Identifier{eraser}.Sanitize()
+	return fmt.Sprintf(`GRANT EXECUTE ON FUNCTION audit.append_record_free_text(text, text, text, text) TO %[1]s;
+GRANT USAGE ON SCHEMA audit TO %[2]s;
+GRANT EXECUTE ON FUNCTION audit.erase_record_free_text(text, text, integer) TO %[2]s;
+`, writer, erasing), nil
+}

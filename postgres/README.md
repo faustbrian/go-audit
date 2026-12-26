@@ -404,6 +404,17 @@ role reads the policy through the grant that
 `RetentionPolicyRevisionPrivilegeSQL` now includes; re-apply it before
 upgrading a process that plans or applies retention.
 
+### Free text beside records
+
+Migration 000016 keeps free text, such as an administrator's reason, out of
+the digest-bound record. The record holds `free-text:v1` for the attribute
+and the text lives in `audit.record_free_text`, written by the Writer in the
+record's own transaction and once per record and key. `EraseSubjectFreeText`
+clears a subject's texts in READ COMMITTED, sharing the tenant hold lock with
+pruning, and keeps every text whose record is under an active legal hold.
+Erasure never changes the record, so integrity checks still pass. Apply
+`FreeTextPrivilegeSQL` after `PrivilegeSQL`.
+
 ### Offline retention deletion
 
 Migration 14 adds an offline plan, confirm and delete path for retention, for
