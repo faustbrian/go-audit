@@ -4,6 +4,19 @@
 
 ### Added
 
+- `UserAnonymizeAuditContributor`, the audit user anonymization consumer
+  (migration 000017). It erases the free text migration 000016 keeps about
+  the user, stays pending and held while any of those records is held, and
+  commits one signed acknowledgement: Applied when it erased text or found
+  retained records, NotApplicable when there was neither.
+  `ReadUserAnonymizeAuditCompletion` is the kernel owner application's
+  completion source. Records written before 000016 that hold the reason
+  inside the digest-bound record are counted (`RetainedRecords`, kept in the
+  checkpoint and returned by `Status`) and leave only through policy
+  retention deletion. The identity kernel's command and request-key
+  fingerprints are keyed HMACs retained as replay evidence, outside this
+  consumer. The composition supplies the user's credential IDs.
+  `UserAnonymizeAuditPrivilegeSQL` grants the eraser role the progress table.
 - Migration 000016 adds `audit.record_free_text`, the erasable side store for
   free text that identity writers keep out of digest-bound records. A record
   holds `free-text:v1` for the attribute instead. `IdentityContributor` now

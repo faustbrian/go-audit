@@ -415,6 +415,21 @@ pruning, and keeps every text whose record is under an active legal hold.
 Erasure never changes the record, so integrity checks still pass. Apply
 `FreeTextPrivilegeSQL` after `PrivilegeSQL`.
 
+### User anonymization consumer
+
+`UserAnonymizeAuditContributor` is the `audit` consumer of identity user
+anonymization (migration 000017). It erases the free text that migration
+000016 keeps about the user, in bounded batches, and stays pending while any
+of those records is held. Records written before 000016 that hold an
+administrator's reason inside the digest-bound record cannot be changed: the
+consumer counts them in its checkpoint (`RetainedRecords`) and they leave only
+through policy retention deletion under the active retention policy. The
+identity kernel's command-claim, command-plan and request-key fingerprints are
+keyed HMACs over the command fields, reversible only with the fingerprint key
+and needed for exact replay; they leave only through key retirement or
+retention, outside this consumer. Apply `UserAnonymizeAuditPrivilegeSQL`
+beside `FreeTextPrivilegeSQL` for the eraser role.
+
 ### Offline retention deletion
 
 Migration 14 adds an offline plan, confirm and delete path for retention, for
