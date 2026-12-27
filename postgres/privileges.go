@@ -187,14 +187,15 @@ GRANT EXECUTE ON FUNCTION audit.erase_record_free_text(text, text, integer) TO %
 }
 
 // UserAnonymizeAuditPrivilegeSQL grants migration 000017's progress table and
-// the reads the audit anonymization consumer needs to the eraser role given to
-// FreeTextPrivilegeSQL. The kernel's own grants cover its anonymization tables.
+// its retained-reason count function to the eraser role given to
+// FreeTextPrivilegeSQL. The role never reads audit.records directly. The
+// kernel's own grants cover its anonymization tables.
 func UserAnonymizeAuditPrivilegeSQL(roles RoleNames, eraser string) (string, error) {
 	if err := validateDeploymentRoles(roles.Writer, roles.Reader, roles.Retention, eraser); err != nil {
 		return "", err
 	}
 	erasing := pgx.Identifier{eraser}.Sanitize()
 	return fmt.Sprintf(`GRANT SELECT, INSERT, UPDATE ON audit.user_anonymize_audit TO %[1]s;
-GRANT SELECT ON audit.records TO %[1]s;
+GRANT EXECUTE ON FUNCTION audit.count_retained_admin_reasons(text, text[]) TO %[1]s;
 `, erasing), nil
 }

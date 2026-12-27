@@ -42,5 +42,25 @@ END;
 $guard$;
 CREATE TRIGGER user_anonymize_audit_guard BEFORE UPDATE OR DELETE ON audit.user_anonymize_audit
     FOR EACH ROW EXECUTE FUNCTION audit.keep_user_anonymize_audit();
+-- Counts admin password set records about the given credentials whose
+-- admin.reason is still a value inside the digest-bound record, so the
+-- consumer never needs to read audit.records itself.
+CREATE FUNCTION audit.count_retained_admin_reasons(supplied_tenant_id text, credential_ids text[])
+RETURNS integer
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, audit, pg_temp AS $count$
+    SELECT count(*)::integer FROM audit.records r
+     WHERE r.tenant_id = supplied_tenant_id AND r.action = 'identity.admin.user-password-set'
+       AND r.subject_type = 'credential' AND r.subject_id = ANY(credential_ids)
+       AND convert_from(r.canonical_record, 'UTF8')::jsonb -> 'attributes' ? 'admin.reason'
+       AND convert_from(r.canonical_record, 'UTF8')::jsonb -> 'attributes' ->> 'admin.reason' <> 'free-text:v1';
+$count$;
+
 REVOKE ALL ON audit.user_anonymize_audit FROM PUBLIC;
 REVOKE ALL ON FUNCTION audit.keep_user_anonymize_audit() FROM PUBLIC;
+REVOKE ALL ON FUNCTION audit.count_retained_admin_reasons(text, text[]) FROM PUBLIC;
+
+-- +migrations Down
+DO $$ BEGIN
+    RAISE EXCEPTION 'audit anonymization progress requires roll-forward recovery'
+        USING ERRCODE='55000';
+END $$;

@@ -247,28 +247,28 @@ func (c *UserAnonymizeAuditContributor) lockProgress(ctx context.Context, tx pgx
 	return true, 0, nil
 }
 
+// AdminPasswordSetAction is the identity kernel's admin password set audit
+// action, the only action whose records held an administrator's reason inside
+// the digest-bound record before migration 000017's count function. The
+// identity side pins it to its operation ID.
+const AdminPasswordSetAction = "identity.admin.user-password-set"
+
 // retainedAuditReasonRecords counts admin password set records written before
 // migration 000016 about the user's credentials whose admin.reason is still a
-// value inside the record. Those records name the credential as subject.
+// value inside the record, through migration 000017's definer function.
 func retainedAuditReasonRecords(ctx context.Context, tx pgx.Tx, scope kernel.UserAnonymizeCascadeScope, credentials []string) (int, error) {
 	if len(credentials) == 0 {
 		return 0, nil
 	}
-	if len(credentials) > 1024 {
-		return 0, audit.ErrInvalidArgument
-	}
 	var count int
-	err := tx.QueryRow(ctx, `SELECT count(*) FROM audit.records r
- WHERE r.tenant_id = $1 AND r.action = 'identity.admin.password-set'
-   AND r.subject_type = 'credential' AND r.subject_id = ANY($2::text[])
-   AND convert_from(r.canonical_record, 'UTF8')::jsonb -> 'attributes' ? 'admin.reason'
-   AND convert_from(r.canonical_record, 'UTF8')::jsonb -> 'attributes' ->> 'admin.reason' <> 'free-text:v1'`,
-		string(scope.TenantID), credentials).Scan(&count)
-	if err != nil {
+	if err := tx.QueryRow(ctx, `SELECT audit.count_retained_admin_reasons($1, $2::text[])`, string(scope.TenantID), credentials).Scan(&count); err != nil {
 		if ctx.Err() != nil {
 			return 0, ctx.Err()
 		}
 		return 0, &databaseError{operation: "count retained audit reasons", cause: err}
+	}
+	if count < 0 {
+		return 0, audit.ErrIntegrityInvalid
 	}
 	return count, nil
 }

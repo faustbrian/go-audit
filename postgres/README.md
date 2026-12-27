@@ -428,7 +428,9 @@ identity kernel's command-claim, command-plan and request-key fingerprints are
 keyed HMACs over the command fields, reversible only with the fingerprint key
 and needed for exact replay; they leave only through key retirement or
 retention, outside this consumer. Apply `UserAnonymizeAuditPrivilegeSQL`
-beside `FreeTextPrivilegeSQL` for the eraser role.
+beside `FreeTextPrivilegeSQL` for the eraser role. It grants the progress
+table and the `audit.count_retained_admin_reasons` definer function, which
+counts the retained records, and no read of `audit.records`.
 
 ### Offline retention deletion
 

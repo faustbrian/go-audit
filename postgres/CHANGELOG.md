@@ -16,7 +16,9 @@
   retention deletion. The identity kernel's command and request-key
   fingerprints are keyed HMACs retained as replay evidence, outside this
   consumer. The composition supplies the user's credential IDs.
-  `UserAnonymizeAuditPrivilegeSQL` grants the eraser role the progress table.
+  `UserAnonymizeAuditPrivilegeSQL` grants the eraser role the progress table
+  and `audit.count_retained_admin_reasons`, a definer function that counts
+  those records, so the role never reads `audit.records`.
 - Migration 000016 adds `audit.record_free_text`, the erasable side store for
   free text that identity writers keep out of digest-bound records. A record
   holds `free-text:v1` for the attribute instead. `IdentityContributor` now

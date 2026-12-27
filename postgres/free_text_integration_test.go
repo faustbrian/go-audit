@@ -25,7 +25,7 @@ func freeTextRecord(t *testing.T, ctx context.Context, reference string) audit.R
 	if err != nil {
 		t.Fatal(err)
 	}
-	record, err := builder.Build(audit.RecordInput{Action: "identity.admin.password-set", OccurredAt: time.Now().UTC(), Outcome: audit.OutcomeSucceeded, ReasonCode: "completed",
+	record, err := builder.Build(audit.RecordInput{Action: AdminPasswordSetAction, OccurredAt: time.Now().UTC(), Outcome: audit.OutcomeSucceeded, ReasonCode: "completed",
 		Actor: audit.ActorInput{Kind: audit.ActorHuman, ID: "admin-1"}, Subject: audit.SubjectInput{Type: "credential", ID: "credential-1"},
 		Context: audit.ContextInput{TenantID: "tenant-a"}, Changes: audit.ChangeSetInput{Redacted: true},
 		Attributes: map[string]string{"admin.reason": reference, "retention.class": "protected"}})

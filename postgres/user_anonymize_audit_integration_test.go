@@ -49,7 +49,14 @@ func TestUserAnonymizeAuditErasesFreeTextAndCountsRetainedReasons(t *testing.T) 
 	}
 	config := auditAnonymizationConfig(t)
 	scope := auditAnonymizationAdmission(t, ctx, pool, "user-1", original, config)
-	worker, err := NewUserAnonymizeAuditContributor(pool, config)
+	// The consumer runs as a least-privileged eraser role: the identity
+	// primary's own kernel rights plus only the audit grants this package
+	// issues. It can neither read nor change audit.records.
+	eraser := auditEraserPool(t, ctx, pool)
+	if _, err := eraser.Exec(ctx, `SELECT 1 FROM audit.records LIMIT 1`); err == nil {
+		t.Fatal("the eraser role can read audit records directly")
+	}
+	worker, err := NewUserAnonymizeAuditContributor(eraser, config)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,4 +227,31 @@ type auditCredentialFixture map[identity.UserID][]string
 
 func (f auditCredentialFixture) UserAnonymizeAuditCredentialIDs(_ context.Context, _ pgx.Tx, scope kernel.UserAnonymizeCascadeScope) ([]string, error) {
 	return f[scope.UserID], nil
+}
+
+// auditEraserPool provisions the test database's own roles: the audit Writer,
+// Reader and Retention roles and an eraser standing in for the identity
+// primary, with the kernel schema rights that role owns in a deployment and
+// only FreeTextPrivilegeSQL and UserAnonymizeAuditPrivilegeSQL for audit.
+func auditEraserPool(t *testing.T, ctx context.Context, pool *pgxpool.Pool) *pgxpool.Pool {
+	t.Helper()
+	prefix := pool.Config().ConnConfig.Database
+	roles := RoleNames{Writer: prefix + "_writer", Reader: prefix + "_reader", Retention: prefix + "_retention"}
+	eraser := prefix + "_updater"
+	for _, role := range []string{roles.Writer, roles.Reader, roles.Retention, eraser} {
+		execAudit(t, ctx, pool, "CREATE ROLE "+pgx.Identifier{role}.Sanitize()+" NOLOGIN")
+	}
+	quoted := pgx.Identifier{eraser}.Sanitize()
+	execAudit(t, ctx, pool, "GRANT USAGE ON SCHEMA identity TO "+quoted+"; GRANT ALL ON ALL TABLES IN SCHEMA identity TO "+quoted+"; GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA identity TO "+quoted)
+	for _, build := range []func() (string, error){
+		func() (string, error) { return FreeTextPrivilegeSQL(roles, eraser) },
+		func() (string, error) { return UserAnonymizeAuditPrivilegeSQL(roles, eraser) },
+	} {
+		sql, err := build()
+		if err != nil {
+			t.Fatal(err)
+		}
+		execAudit(t, ctx, pool, sql)
+	}
+	return retentionPolicyTestRolePool(t, pool, eraser)
 }
