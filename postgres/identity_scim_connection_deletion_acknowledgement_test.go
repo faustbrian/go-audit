@@ -113,3 +113,51 @@ func TestSCIMConnectionDeletionAuditRejectsUnborrowedWork(t *testing.T) {
 		t.Fatal("unborrowed Work returned retained proof")
 	}
 }
+
+// The organization deletion service actor's admission is retained original
+// audit like the administrator's: its record operation, a service actor with
+// no user, its operation as audit event and a service audit actor. Mixing the
+// two lineages is refused.
+func TestSCIMConnectionDeletionAuditAcceptsTheServiceActorAdmission(t *testing.T) {
+	service := scimOrganizationDeletionAdmission()
+	if service == (identity.FeatureOperation{}) {
+		t.Fatal("no organization deletion admission operation")
+	}
+	proof := scimConnectionDeletionAuditEvidence(t)
+	proof.Operation = service
+	proof.Binding.OperationID, proof.Binding.SchemaID, proof.Binding.SchemaVersion = service.OperationID, service.SchemaID, service.SchemaVersion
+	proof.Binding.UserID, proof.Binding.ActorID, proof.Binding.ActorKind = "", "organization-deletion-reconciler", authorization.SubjectServiceAccount
+	proof.Audit.EventType = service.OperationID
+	digest, err := scimConnectionDeletionOriginalAuditDigest(proof)
+	if err != nil || digest == ([32]byte{}) {
+		t.Fatal("the service actor's admission was refused as original audit", err)
+	}
+	proof.Audit.BindingDigest = digest
+	if err := requireSCIMConnectionDeletionRetainedAudit(t.Context(), proof, func(context.Context, string, ...any) (int16, error) { return 1, nil }); err != nil {
+		t.Fatal("the retained service admission was refused", err)
+	}
+	human := scimConnectionDeletionAuditEvidence(t)
+	if humanDigest, err := scimConnectionDeletionOriginalAuditDigest(human); err != nil || humanDigest == digest {
+		t.Fatal("the administrator's admission changed or matched the service digest", err)
+	}
+	for name, mutate := range map[string]func(*kernel.SCIMConnectionDeletionOriginalAuditEvidence){
+		"user actor": func(p *kernel.SCIMConnectionDeletionOriginalAuditEvidence) {
+			p.Binding.UserID, p.Binding.ActorID, p.Binding.ActorKind = "admin", "admin", authorization.SubjectUser
+		},
+		"user beside": func(p *kernel.SCIMConnectionDeletionOriginalAuditEvidence) { p.Binding.UserID = "admin" },
+		"human audit": func(p *kernel.SCIMConnectionDeletionOriginalAuditEvidence) {
+			p.Audit.EventType = "identity.scim.delete_connection"
+		},
+		"service on human": func(p *kernel.SCIMConnectionDeletionOriginalAuditEvidence) { p.Audit.EventType = service.OperationID },
+	} {
+		changed := proof
+		if name == "service on human" {
+			changed = scimConnectionDeletionAuditEvidence(t)
+			changed.Binding.UserID, changed.Binding.ActorID, changed.Binding.ActorKind = "", "organization-deletion-reconciler", authorization.SubjectServiceAccount
+		}
+		mutate(&changed)
+		if _, err := scimConnectionDeletionOriginalAuditDigest(changed); err == nil {
+			t.Fatal("a mixed original admission lineage was accepted", name)
+		}
+	}
+}
