@@ -2,6 +2,15 @@
 
 ## [Unreleased]
 
+### Changed
+
+- `RequireSCIMConnectionDeletionRetainedAudit` and
+  `SealSCIMConnectionDeletionAcknowledgement` accept the organization
+  deletion service actor's SCIM connection deletion admission as retained
+  original audit, beside the administrator's: its record operation, a
+  service actor with no user, its operation as audit action and a service
+  audit actor.
+
 ### Added
 
 - `UserAnonymizeAuditContributor`, the audit user anonymization consumer

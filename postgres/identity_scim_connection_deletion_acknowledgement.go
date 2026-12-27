@@ -93,9 +93,17 @@ func scimConnectionDeletionOriginalAuditDigest(evidence kernel.SCIMConnectionDel
 	binding := evidence.Binding
 	operation := identity.FeatureOperation{Owner: "scim", OperationID: "identity.scim.connection-delete",
 		SchemaID: "identity.scim.connection-delete.managed-v1", SchemaVersion: 1, RecordRequirement: identity.FeatureRecordRequired}
+	// The original admission is the administrator's managed deletion, audited
+	// as its protected action, or the organization deletion service actor's
+	// admission, audited as its record operation.
+	event, kind := "identity.scim.delete_connection", audit.ActorHuman
+	actor := binding.ActorKind == authorization.SubjectUser && binding.UserID != "" && binding.ActorID == identity.ActorID(binding.UserID)
+	if service := scimOrganizationDeletionAdmission(); evidence.Operation == service {
+		operation, event, kind = service, service.OperationID, audit.ActorService
+		actor = binding.ActorKind == authorization.SubjectServiceAccount && binding.UserID == "" && binding.ActorID != ""
+	}
 	plan := evidence.Audit
-	if evidence.Operation != operation || binding.ValidateFor(operation) != nil || binding.ActorKind != authorization.SubjectUser ||
-		binding.UserID == "" || binding.ActorID != identity.ActorID(binding.UserID) || plan.EventType != "identity.scim.delete_connection" ||
+	if evidence.Operation != operation || binding.ValidateFor(operation) != nil || !actor || plan.EventType != event ||
 		plan.EventIndex != 0 || plan.SchemaVersion != 1 || !plan.Required || plan.RequiredRecordCount != 1 || plan.RetentionClass != "protected" || plan.RetentionPolicyVersion != 1 {
 		return [32]byte{}, identity.ForbiddenError{}
 	}
@@ -107,7 +115,7 @@ func scimConnectionDeletionOriginalAuditDigest(evidence kernel.SCIMConnectionDel
 		return [32]byte{}, identity.UnavailableError{}
 	}
 	record, err := builder.Build(audit.RecordInput{Action: plan.EventType, OccurredAt: time.Unix(1, 0).UTC(), Outcome: audit.OutcomeSucceeded,
-		Actor: audit.ActorInput{Kind: audit.ActorHuman, ID: string(binding.ActorID)}, Subject: audit.SubjectInput{Type: "scim_connection", ID: binding.RecordID},
+		Actor: audit.ActorInput{Kind: kind, ID: string(binding.ActorID)}, Subject: audit.SubjectInput{Type: "scim_connection", ID: binding.RecordID},
 		Context: audit.ContextInput{TenantID: string(binding.TenantID), CorrelationID: binding.CorrelationID},
 		Policy:  audit.PolicyMetadata{PolicyID: binding.PolicyID, Version: strconv.FormatUint(binding.PolicyVersion, 10)}, Changes: audit.ChangeSetInput{NoChange: true},
 		Attributes: map[string]string{"command.id": string(binding.CommandID), "aggregate.type": "scim_connection", "aggregate.id": binding.RecordID,
@@ -117,4 +125,15 @@ func scimConnectionDeletionOriginalAuditDigest(evidence kernel.SCIMConnectionDel
 		return [32]byte{}, identity.ForbiddenError{}
 	}
 	return kernel.FeatureAuditBindingDigest(binding, operation, "scim_connection", record)
+}
+
+// scimOrganizationDeletionAdmission is the organization deletion service
+// actor's SCIM connection deletion admission operation.
+func scimOrganizationDeletionAdmission() identity.FeatureOperation {
+	for _, op := range identity.SCIMConnectionOrganizationDeletionOperations() {
+		if op.OperationID == "identity.scim.connection-delete.organization-deletion.admit" {
+			return op
+		}
+	}
+	return identity.FeatureOperation{}
 }
